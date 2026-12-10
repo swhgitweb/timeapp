@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import dayjs, { type Dayjs } from 'dayjs'
+import type { EChartsOption } from 'echarts'
+import EChart from '../components/EChart.vue'
 import { getDaily, getSummary, listSessions, type DailyVO, type SessionVO } from '../api/session'
 import {
   listCalendarLists,
@@ -17,11 +19,7 @@ const FALLBACK_COLOR = '#a5adba'
 const CHART_PALETTE = ['#4A8DF7', '#2BC7A0', '#F6C945', '#F26D7D', '#9B8AFB', '#4FC3F7']
 const TIMELINE_COMPLETED = '#4A7DF7'
 const TIMELINE_ABORTED = '#7FA6FF'
-const DONUT_OUTER = 92
-const DONUT_INNER = 74
-const DONUT_STROKE = 5
-const DONUT_GAP_DEG = 4.8
-const DONUT_MIN_SWEEP = 1.2
+
 const today = dayjs().startOf('day')
 const todayKey = todayStr()
 
@@ -225,47 +223,55 @@ const focusedDetailItem = computed(() => {
   return key ? detailItems.value.find((item) => item.key === key) || null : null
 })
 
-function polarPoint(radius: number, angle: number): { x: number; y: number } {
-  const rad = (angle * Math.PI) / 180
-  return { x: 100 + radius * Math.cos(rad), y: 100 + radius * Math.sin(rad) }
+function onDonutHover(params: { name?: string }) {
+  const item = detailItems.value.find((entry) => entry.name === params.name)
+  hoveredDetailKey.value = item?.key || ''
 }
 
-function describeArc(startAngle: number, sweep: number): string {
-  const outerRadius = DONUT_OUTER - DONUT_STROKE / 2
-  const innerRadius = DONUT_INNER + DONUT_STROKE / 2
-  const endAngle = startAngle + sweep
-  const largeArc = sweep > 180 ? 1 : 0
-  const outerStart = polarPoint(outerRadius, startAngle)
-  const outerEnd = polarPoint(outerRadius, endAngle)
-  const innerEnd = polarPoint(innerRadius, endAngle)
-  const innerStart = polarPoint(innerRadius, startAngle)
-  return [
-    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
-    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
-    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
-    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
-    'Z',
-  ].join(' ')
+function onDonutLeave() {
+  hoveredDetailKey.value = ''
 }
 
-const donutSegments = computed(() => {
-  const items = detailItems.value
-  const total = items.reduce((sum, item) => sum + item.sec, 0)
-  if (!total) return []
-  let cursor = 0
-  return items.map((item) => {
-    const rawSweep = (item.sec / total) * 360
-    const sweep = Math.max(DONUT_MIN_SWEEP, rawSweep - DONUT_GAP_DEG)
-    const startAngle = -90 + cursor + Math.max(0, rawSweep - sweep) / 2
-    cursor += rawSweep
-    return {
-      key: item.key,
-      color: item.color,
-      d: describeArc(startAngle, sweep),
-      title: `${item.name} · ${fmtMin(item.minutes)} · ${fmtPercent(item.percent)}%`,
-    }
-  })
-})
+const donutOption = computed<EChartsOption>(() => ({
+  animationDuration: 260,
+  aria: {
+    enabled: true,
+    label: { description: `专注详情，共 ${fmtMin(detailTotal.value)}` },
+  },
+  tooltip: {
+    trigger: 'item',
+    backgroundColor: '#202124',
+    borderWidth: 0,
+    textStyle: { color: '#fff', fontSize: 11 },
+    formatter: (params: unknown) => {
+      const item = params as { name?: string; value?: number; percent?: number }
+      const pct = Number(item.percent || 0).toFixed(2).replace(/\.?0+$/, '')
+      return `${item.name}<br/>${fmtMin(Number(item.value || 0))} · ${pct}%`
+    },
+  },
+  series: [
+    {
+      type: 'pie',
+      radius: ['82%', '100%'],
+      center: ['50%', '50%'],
+      startAngle: 90,
+      clockwise: true,
+      avoidLabelOverlap: false,
+      label: { show: false },
+      labelLine: { show: false },
+      itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 4 },
+      emphasis: { scale: false, itemStyle: { opacity: 1 } },
+      data: detailItems.value.map((item) => ({
+        name: item.name,
+        value: item.minutes,
+        itemStyle: {
+          color: item.color,
+          opacity: activeDetailKey.value && activeDetailKey.value !== item.key ? 0.25 : 1,
+        },
+      })),
+    },
+  ],
+}))
 
 // ---------- 专注记录 ----------
 const recentRecords = ref<SessionVO[]>([])
@@ -314,92 +320,100 @@ async function loadTrend() {
   trendDaily.value = await getDaily(start.format('YYYY-MM-DD'), lastDay(start, end).format('YYYY-MM-DD'))
 }
 
-function smoothPath(points: { x: number; y: number }[]): string {
-  if (!points.length) return ''
-  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`
-  let d = `M ${points[0].x} ${points[0].y}`
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const p0 = points[index - 1] || points[index]
-    const p1 = points[index]
-    const p2 = points[index + 1]
-    const p3 = points[index + 2] || p2
-    const cp1x = p1.x + (p2.x - p0.x) / 6
-    const cp1y = p1.y + (p2.y - p0.y) / 6
-    const cp2x = p2.x - (p3.x - p1.x) / 6
-    const cp2y = p2.y - (p3.y - p1.y) / 6
-    d += ` C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`
+const trendStats = computed(() => {
+  const days = trendDaily.value.map((day) => ({
+    key: day.date,
+    minutes: Math.round(day.totalSec / 60),
+  }))
+  const total = days.reduce((sum, day) => sum + day.minutes, 0)
+  return {
+    average: days.length ? Math.round(total / days.length) : 0,
+    hasData: total > 0,
   }
-  return d
-}
+})
 
-const trend = computed(() => {
-  const width = 620
-  const height = 230
-  const left = 46
-  const right = 12
-  const top = 18
-  const bottom = 34
-  const innerW = width - left - right
-  const innerH = height - top - bottom
+const trendOption = computed<EChartsOption>(() => {
   const days = trendDaily.value.map((day) => ({
     key: day.date,
     minutes: Math.round(day.totalSec / 60),
   }))
   const max = Math.max(60, Math.ceil(Math.max(0, ...days.map((day) => day.minutes)) / 60) * 60)
-  const x = (index: number) =>
-    left + (days.length === 1 ? innerW / 2 : (index / (days.length - 1)) * innerW)
-  const y = (value: number) => top + (1 - value / max) * innerH
-  const points = days.map((day, index) => ({ ...day, x: x(index), y: y(day.minutes) }))
-  const line = smoothPath(points)
-  const area = points.length
-    ? `${line} L ${points[points.length - 1].x} ${top + innerH} L ${points[0].x} ${top + innerH} Z`
-    : ''
-  const grids = Array.from({ length: 5 }, (_, index) => {
-    const value = (max / 4) * index
-    return { value, y: y(value), label: fmtMin(value) }
-  })
-  const labels = points.map((point, index) => ({
-    x: point.x,
-    text:
-      trendPeriod.value === 'week'
-        ? WEEK_LABELS[dayjs(point.key).day()]
-        : index === 0 || dayjs(point.key).date() % 5 === 0 || index === points.length - 1
-          ? `${dayjs(point.key).date()}日`
-          : '',
-  }))
-  const total = days.reduce((sum, day) => sum + day.minutes, 0)
-  const average = days.length ? Math.round(total / days.length) : 0
-  return { width, height, top, bottom, left, innerH, points, line, area, grids, labels, average, hasData: total > 0 }
+  return {
+    animationDuration: 320,
+    aria: {
+      enabled: true,
+      label: { description: `专注趋势，每日平均 ${fmtMin(trendStats.value.average)}` },
+    },
+    grid: { left: 46, right: 14, top: 18, bottom: 34 },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'line', lineStyle: { color: '#c7ccd4', type: 'dashed' } },
+      backgroundColor: '#202124',
+      borderWidth: 0,
+      textStyle: { color: '#fff', fontSize: 11 },
+      formatter: (params: unknown) => {
+        const list = Array.isArray(params) ? params : [params]
+        const item = list[0] as { axisValue?: string; value?: number } | undefined
+        if (!item) return ''
+        const date = dayjs(item.axisValue)
+        const label = trendPeriod.value === 'week' ? `周${WEEK_LABELS[date.day()]}` : date.format('M月D日')
+        return `${label}<br/>${fmtMin(Number(item.value || 0))}`
+      },
+    },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: days.map((day) => day.key),
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: '#9aa0a6',
+        fontSize: 12,
+        interval: 0,
+        formatter: (value: string, index: number) => {
+          if (trendPeriod.value === 'week') return `周${WEEK_LABELS[dayjs(value).day()]}`
+          const date = dayjs(value).date()
+          return index === 0 || date % 5 === 0 || index === days.length - 1 ? `${date}日` : ''
+        },
+      },
+    },
+    yAxis: {
+      type: 'value',
+      max,
+      splitNumber: 4,
+      axisLabel: { color: '#9aa0a6', fontSize: 12, formatter: (value: number) => fmtMin(value) },
+      splitLine: { lineStyle: { color: '#edf0f4' } },
+    },
+    series: [
+      {
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 7,
+        showSymbol: true,
+        data: days.map((day) => day.minutes),
+        lineStyle: { color: '#4772FA', width: 2.5 },
+        itemStyle: { color: '#fff', borderColor: '#4772FA', borderWidth: 2 },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(71, 114, 250, 0.30)' },
+              { offset: 1, color: 'rgba(71, 114, 250, 0)' },
+            ],
+          },
+        },
+        emphasis: { focus: 'series' },
+      },
+    ],
+  }
 })
 
-const trendHover = ref<{ x: number; y: number; text: string } | null>(null)
-const trendPointerX = ref<number | null>(null)
-const bestHover = ref<{ x: number; y: number; text: string } | null>(null)
 const hoverTip = ref<{ x: number; y: number; text: string } | null>(null)
-
-function onTrendMove(event: MouseEvent) {
-  const svg = event.currentTarget as SVGSVGElement
-  const matrix = svg.getScreenCTM()
-  if (!matrix || !trend.value.points.length) return
-  const point = svg.createSVGPoint()
-  point.x = event.clientX
-  point.y = event.clientY
-  const local = point.matrixTransform(matrix.inverse())
-  const nearest = trend.value.points.reduce((best, item) =>
-    Math.abs(item.x - local.x) < Math.abs(best.x - local.x) ? item : best,
-  )
-  trendPointerX.value = nearest.x
-  trendHover.value = {
-    x: nearest.x,
-    y: nearest.y,
-    text: `${nearest.key} · ${fmtMin(nearest.minutes)}`,
-  }
-}
-
-function onTrendLeave() {
-  trendPointerX.value = null
-  trendHover.value = null
-}
 
 function showHoverTip(event: MouseEvent, text: string) {
   if (!text) return
@@ -470,39 +484,72 @@ async function loadBest() {
   })
 }
 
-const best = computed(() => {
-  const width = 620
-  const height = 230
-  const left = 42
-  const right = 10
-  const top = 16
-  const bottom = 32
-  const innerW = width - left - right
-  const innerH = height - top - bottom
+const bestTotals = computed(() => {
   const totals = Array.from({ length: 24 }, () => 0)
   for (const record of bestRecords.value) {
     const hour = dayjs(record.startedAt).hour()
     totals[hour] += Math.round(record.durationSec / 60)
   }
+  return totals
+})
+
+const bestStats = computed(() => ({
+  hasData: bestTotals.value.some((value) => value > 0),
+}))
+
+const bestOption = computed<EChartsOption>(() => {
+  const totals = bestTotals.value
   const max = Math.max(60, Math.ceil(Math.max(0, ...totals) / 60) * 60)
-  const step = innerW / 24
-  const bars = totals.map((minutes, hour) => {
-    const barHeight = (minutes / max) * innerH
-    return {
-      hour,
-      minutes,
-      x: left + hour * step + step * 0.22,
-      width: step * 0.56,
-      y: top + innerH - barHeight,
-      height: barHeight,
-      label: hour % 3 === 0 ? `${pad(hour)}:00` : '',
-    }
-  })
-  const grids = Array.from({ length: 5 }, (_, index) => {
-    const value = (max / 4) * index
-    return { value, y: top + innerH - (value / max) * innerH, label: fmtMin(value) }
-  })
-  return { width, height, left, top, innerW, innerH, bars, grids, hasData: totals.some((value) => value > 0) }
+  return {
+    animationDuration: 320,
+    aria: {
+      enabled: true,
+      label: { description: `最佳专注时间，${bestLabel.value}` },
+    },
+    grid: { left: 42, right: 10, top: 16, bottom: 32 },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      backgroundColor: '#202124',
+      borderWidth: 0,
+      textStyle: { color: '#fff', fontSize: 11 },
+      formatter: (params: unknown) => {
+        const list = Array.isArray(params) ? params : [params]
+        const item = list[0] as { axisValue?: string; value?: number } | undefined
+        if (!item) return ''
+        return `${item.axisValue}<br/>${fmtMin(Number(item.value || 0))}`
+      },
+    },
+    xAxis: {
+      type: 'category',
+      data: Array.from({ length: 24 }, (_, hour) => `${pad(hour)}:00`),
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisTick: { show: false },
+      axisLabel: {
+        color: '#9aa0a6',
+        fontSize: 12,
+        interval: 2,
+      },
+    },
+    yAxis: {
+      type: 'value',
+      max,
+      splitNumber: 4,
+      axisLabel: { color: '#9aa0a6', fontSize: 12, formatter: (value: number) => fmtMin(value) },
+      splitLine: { lineStyle: { color: '#edf0f4' } },
+    },
+    series: [
+      {
+        type: 'bar',
+        data: totals,
+        barWidth: '56%',
+        showBackground: true,
+        backgroundStyle: { color: '#f1f3f6', borderRadius: [2, 2, 0, 0] },
+        itemStyle: { color: '#4772FA', borderRadius: [2, 2, 0, 0] },
+        emphasis: { itemStyle: { color: '#2f5fe0' } },
+      },
+    ],
+  }
 })
 
 // ---------- 年度热力图 ----------
@@ -679,31 +726,16 @@ watch(heatYear, () => void run(loadHeat))
             </div>
             <div class="detail-content">
               <div class="donut">
-                <svg class="donut-svg" viewBox="0 0 200 200" aria-hidden="true">
-                  <circle
-                    v-if="!donutSegments.length"
-                    cx="100"
-                    cy="100"
-                    :r="(DONUT_OUTER + DONUT_INNER) / 2"
-                    fill="none"
-                    stroke="#edf0f5"
-                    :stroke-width="DONUT_OUTER - DONUT_INNER"
-                  />
-                  <path
-                    v-for="segment in donutSegments"
-                    :key="segment.key"
-                    :class="['donut-seg', focusedDetailItem && focusedDetailItem.key !== segment.key ? 'faded' : '']"
-                    :d="segment.d"
-                    :fill="segment.color"
-                    :stroke="segment.color"
-                    :stroke-width="DONUT_STROKE"
-                    stroke-linejoin="round"
-                    @mouseenter="hoveredDetailKey = segment.key"
-                    @mouseleave="hoveredDetailKey = ''"
-                    @click="activeDetailKey = activeDetailKey === segment.key ? '' : segment.key"
-                  >
-                    <title>{{ segment.title }}</title>
-                  </path>
+                <EChart
+                  v-if="detailItems.length"
+                  class="donut-chart"
+                  :option="donutOption"
+                  height="100%"
+                  @chart-mouseover="onDonutHover"
+                  @chart-mouseout="onDonutLeave"
+                />
+                <svg v-else class="donut-svg" viewBox="0 0 200 200" aria-hidden="true">
+                  <circle cx="100" cy="100" r="83" fill="none" stroke="#edf0f5" stroke-width="26" />
                 </svg>
                 <div class="donut-hole">
                   <strong>{{ focusedDetailItem ? fmtMin(focusedDetailItem.minutes) : fmtMin(detailTotal) }}</strong>
@@ -776,54 +808,8 @@ watch(heatYear, () => void run(loadHeat))
                 </div>
               </div>
             </div>
-            <p class="chart-sub">每日平均：<strong>{{ fmtMin(trend.average) }}</strong></p>
-            <svg
-              v-if="trend.hasData"
-              class="line-chart"
-              :viewBox="`0 0 ${trend.width} ${trend.height}`"
-              role="img"
-              :aria-label="`专注趋势，每日平均 ${fmtMin(trend.average)}`"
-              @mousemove="onTrendMove"
-              @mouseleave="onTrendLeave"
-            >
-              <defs>
-                <linearGradient id="trend-area-gradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#4772FA" stop-opacity="0.3" />
-                  <stop offset="100%" stop-color="#4772FA" stop-opacity="0" />
-                </linearGradient>
-              </defs>
-              <rect class="chart-hit-area" x="0" y="0" :width="trend.width" :height="trend.height" />
-              <g v-for="grid in trend.grids" :key="grid.value">
-                <line class="chart-grid-line" :x1="trend.left" :x2="trend.width - 12" :y1="grid.y" :y2="grid.y" />
-                <text class="chart-axis-label" :x="trend.left - 8" :y="grid.y + 3" text-anchor="end">{{ grid.label }}</text>
-              </g>
-              <line
-                v-if="trendPointerX !== null"
-                class="chart-pointer"
-                :x1="trendPointerX"
-                :x2="trendPointerX"
-                :y1="trend.top"
-                :y2="trend.top + trend.innerH"
-              />
-              <path v-if="trend.area" class="trend-area" :d="trend.area" />
-              <path v-if="trend.line" class="trend-line" :d="trend.line" />
-              <g v-for="point in trend.points" :key="point.key">
-                <circle class="trend-point" :cx="point.x" :cy="point.y" r="3.5" />
-              </g>
-              <circle v-if="trendHover" class="trend-focus-point" :cx="trendHover.x" :cy="trendHover.y" r="5" />
-              <text
-                v-for="(label, index) in trend.labels"
-                :key="`label-${index}`"
-                class="chart-axis-label"
-                :x="label.x"
-                :y="trend.height - 9"
-                text-anchor="middle"
-              >{{ label.text }}</text>
-              <g v-if="trendHover" class="chart-tooltip" :transform="`translate(${trendHover.x}, ${trendHover.y})`" pointer-events="none">
-                <rect x="-56" y="-34" width="112" height="24" rx="5" />
-                <text x="0" y="-18" text-anchor="middle">{{ trendHover.text }}</text>
-              </g>
-            </svg>
+            <p class="chart-sub">每日平均：<strong>{{ fmtMin(trendStats.average) }}</strong></p>
+            <EChart v-if="trendStats.hasData" :option="trendOption" height="230px" />
             <p v-else class="empty chart-empty">暂无数据</p>
           </section>
 
@@ -881,43 +867,7 @@ watch(heatYear, () => void run(loadHeat))
                 <button class="icon-btn" title="下一月" aria-label="下一月" :disabled="bestCurrent" @click="shiftBest(1)">›</button>
               </div>
             </div>
-            <svg
-              v-if="best.hasData"
-              class="bar-chart"
-              :viewBox="`0 0 ${best.width} ${best.height}`"
-              role="img"
-              :aria-label="`最佳专注时间，${bestLabel}`"
-            >
-              <g v-for="grid in best.grids" :key="grid.value">
-                <line class="chart-grid-line" :x1="best.left" :x2="best.left + best.innerW" :y1="grid.y" :y2="grid.y" />
-                <text class="chart-axis-label" :x="best.left - 8" :y="grid.y + 3" text-anchor="end">{{ grid.label }}</text>
-              </g>
-              <g v-for="bar in best.bars" :key="bar.hour">
-                <rect class="bar-track" :x="bar.x" :y="best.top" :width="bar.width" :height="best.innerH" rx="2" />
-                <rect
-                  v-if="bar.minutes"
-                  class="bar-value"
-                  :x="bar.x"
-                  :y="bar.y"
-                  :width="bar.width"
-                  :height="bar.height"
-                  rx="2"
-                  @mouseenter="bestHover = { x: bar.x + bar.width / 2, y: bar.y, text: `${pad(bar.hour)}:00 · ${fmtMin(bar.minutes)}` }"
-                  @mouseleave="bestHover = null"
-                />
-                <text
-                  v-if="bar.label"
-                  class="chart-axis-label"
-                  :x="bar.x + bar.width / 2"
-                  :y="best.height - 8"
-                  text-anchor="middle"
-                >{{ bar.label }}</text>
-              </g>
-              <g v-if="bestHover" class="chart-tooltip" :transform="`translate(${bestHover.x}, ${bestHover.y})`" pointer-events="none">
-                <rect x="-56" y="-34" width="112" height="24" rx="5" />
-                <text x="0" y="-18" text-anchor="middle">{{ bestHover.text }}</text>
-              </g>
-            </svg>
+            <EChart v-if="bestStats.hasData" :option="bestOption" height="230px" />
             <p v-else class="empty chart-empty">暂无数据</p>
           </section>
 
@@ -1172,6 +1122,11 @@ watch(heatYear, () => void run(loadHeat))
   height: 100%;
 }
 
+.donut-chart {
+  width: 100%;
+  height: 100%;
+}
+
 .donut-hole {
   position: absolute;
   inset: 0;
@@ -1202,15 +1157,6 @@ watch(heatYear, () => void run(loadHeat))
   font-style: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.donut-seg {
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-
-.donut-seg.faded {
-  opacity: 0.25;
 }
 
 .stats-distribution {
@@ -1396,61 +1342,6 @@ watch(heatYear, () => void run(loadHeat))
   font-weight: 600;
 }
 
-.line-chart,
-.bar-chart {
-  display: block;
-  width: 100%;
-  height: auto;
-  min-height: 210px;
-  overflow: visible;
-}
-
-.line-chart {
-  cursor: crosshair;
-}
-
-.chart-hit-area {
-  fill: transparent;
-}
-
-.chart-pointer {
-  stroke: #c7ccd4;
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-  pointer-events: none;
-}
-
-.trend-focus-point {
-  fill: #fff;
-  stroke: var(--accent);
-  stroke-width: 2;
-  pointer-events: none;
-}
-
-.chart-grid-line {
-  stroke: #edf0f4;
-  stroke-width: 1;
-}
-
-.chart-axis-label {
-  fill: #9aa0a6;
-  font-size: 12px;
-}
-
-.trend-area {
-  fill: url(#trend-area-gradient);
-}
-
-.chart-tooltip rect {
-  fill: #202124;
-  opacity: 0.94;
-}
-
-.chart-tooltip text {
-  fill: #fff;
-  font-size: 10px;
-}
-
 .chart-empty {
   padding: 36px 0;
 }
@@ -1468,29 +1359,6 @@ watch(heatYear, () => void run(loadHeat))
   pointer-events: none;
   transform: translate(-50%, calc(-100% - 10px));
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-}
-
-.trend-line {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.trend-point {
-  fill: #fff;
-  stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.bar-track {
-  fill: #f1f3f6;
-}
-
-.bar-value {
-  fill: var(--accent);
-  cursor: pointer;
 }
 
 .timeline-chart {
@@ -1770,11 +1638,6 @@ watch(heatYear, () => void run(loadHeat))
 
   .record-time {
     font-size: 10.5px;
-  }
-
-  .line-chart,
-  .bar-chart {
-    min-height: 180px;
   }
 
   .timeline-labels span {
