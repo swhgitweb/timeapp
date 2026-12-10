@@ -355,6 +355,17 @@ const trend = computed(() => {
 })
 
 const trendHover = ref<{ x: number; y: number; text: string } | null>(null)
+const bestHover = ref<{ x: number; y: number; text: string } | null>(null)
+const hoverTip = ref<{ x: number; y: number; text: string } | null>(null)
+
+function showHoverTip(event: MouseEvent, text: string) {
+  if (!text) return
+  hoverTip.value = { x: event.clientX, y: event.clientY, text }
+}
+
+function hideHoverTip() {
+  hoverTip.value = null
+}
 
 // ---------- 专注时间线 ----------
 const timelineAnchor = ref(dayjs())
@@ -800,7 +811,8 @@ watch(heatYear, () => void run(loadHeat))
                     :key="event.id"
                     class="timeline-event"
                     :style="{ top: `${event.top}%`, height: `${event.height}%`, background: event.color }"
-                    :title="event.title"
+                    @mouseenter="showHoverTip($event, event.title)"
+                    @mouseleave="hideHoverTip"
                   ></div>
                 </div>
               </div>
@@ -842,9 +854,9 @@ watch(heatYear, () => void run(loadHeat))
                   :width="bar.width"
                   :height="bar.height"
                   rx="2"
-                >
-                  <title>{{ pad(bar.hour) }}:00 · {{ fmtMin(bar.minutes) }}</title>
-                </rect>
+                  @mouseenter="bestHover = { x: bar.x + bar.width / 2, y: bar.y, text: `${pad(bar.hour)}:00 · ${fmtMin(bar.minutes)}` }"
+                  @mouseleave="bestHover = null"
+                />
                 <text
                   v-if="bar.label"
                   class="chart-axis-label"
@@ -852,6 +864,10 @@ watch(heatYear, () => void run(loadHeat))
                   :y="best.height - 8"
                   text-anchor="middle"
                 >{{ bar.label }}</text>
+              </g>
+              <g v-if="bestHover" class="chart-tooltip" :transform="`translate(${bestHover.x}, ${bestHover.y})`" pointer-events="none">
+                <rect x="-56" y="-34" width="112" height="24" rx="5" />
+                <text x="0" y="-18" text-anchor="middle">{{ bestHover.text }}</text>
               </g>
             </svg>
             <p v-else class="empty chart-empty">暂无数据</p>
@@ -888,7 +904,8 @@ watch(heatYear, () => void run(loadHeat))
                   :key="cell.key"
                   class="heat-cell"
                   :class="[`level-${cell.level}`, { empty: cell.empty, today: cell.today }]"
-                  :title="cell.title"
+                  @mouseenter="showHoverTip($event, cell.title)"
+                  @mouseleave="hideHoverTip"
                 ></span>
               </div>
               <div class="heatmap-legend">
@@ -903,6 +920,11 @@ watch(heatYear, () => void run(loadHeat))
         </div>
       </template>
     </div>
+    <div
+      v-if="hoverTip"
+      class="hover-tip"
+      :style="{ left: `${hoverTip.x}px`, top: `${hoverTip.y}px` }"
+    >{{ hoverTip.text }}</div>
   </main>
 </template>
 
@@ -1363,6 +1385,21 @@ watch(heatYear, () => void run(loadHeat))
   padding: 36px 0;
 }
 
+.hover-tip {
+  position: fixed;
+  z-index: 80;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(32, 33, 36, 0.94);
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 10px));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+
 .trend-line {
   fill: none;
   stroke: var(--accent);
@@ -1383,6 +1420,7 @@ watch(heatYear, () => void run(loadHeat))
 
 .bar-value {
   fill: var(--accent);
+  cursor: pointer;
 }
 
 .timeline-chart {
@@ -1436,6 +1474,7 @@ watch(heatYear, () => void run(loadHeat))
   width: 100%;
   min-height: 4px;
   border-radius: 0;
+  cursor: pointer;
 }
 
 .timeline-labels {
@@ -1492,6 +1531,7 @@ watch(heatYear, () => void run(loadHeat))
   height: 8px;
   border-radius: 0;
   background: #edf0f5;
+  cursor: pointer;
 }
 
 .heat-cell.empty {
