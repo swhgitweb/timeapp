@@ -55,6 +55,8 @@ export interface RequestOptions {
   data?: Record<string, unknown> | unknown
   /** 查询参数，undefined / null / 空串会被忽略 */
   params?: Record<string, string | number | boolean | undefined | null>
+  /** 超时毫秒数，默认 10 秒 */
+  timeout?: number
 }
 
 /** 发请求并解包 {code,message,data}；code!==0 抛 ApiError */
@@ -77,7 +79,7 @@ export function request<T>(options: RequestOptions): Promise<T> {
       method: options.method || 'GET',
       data: options.data as never,
       header,
-      timeout: 10000,
+      timeout: options.timeout ?? 10000,
       success: (res) => {
         const body = res.data as Envelope<T>
         if (body && typeof body === 'object' && 'code' in body) {
