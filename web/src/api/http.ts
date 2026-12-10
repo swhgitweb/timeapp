@@ -9,8 +9,9 @@ export class ApiError extends Error {
   }
 }
 
+// 构建时可通过 VITE_API_BASE 指定后端地址；未配置时沿用同源 /api（开发期由 vite 代理）
 const http = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_BASE || '/api',
   timeout: 10000,
 })
 
