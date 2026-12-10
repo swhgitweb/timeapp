@@ -217,6 +217,14 @@ const detailTotal = computed(() =>
   Math.round(detailItems.value.reduce((sum, item) => sum + item.sec, 0) / 60),
 )
 
+const hoveredDetailKey = ref('')
+const activeDetailKey = ref('')
+
+const focusedDetailItem = computed(() => {
+  const key = hoveredDetailKey.value || activeDetailKey.value
+  return key ? detailItems.value.find((item) => item.key === key) || null : null
+})
+
 function polarPoint(radius: number, angle: number): { x: number; y: number } {
   const rad = (angle * Math.PI) / 180
   return { x: 100 + radius * Math.cos(rad), y: 100 + radius * Math.sin(rad) }
@@ -250,7 +258,12 @@ const donutSegments = computed(() => {
     const sweep = Math.max(DONUT_MIN_SWEEP, rawSweep - DONUT_GAP_DEG)
     const startAngle = -90 + cursor + Math.max(0, rawSweep - sweep) / 2
     cursor += rawSweep
-    return { key: item.key, color: item.color, d: describeArc(startAngle, sweep) }
+    return {
+      key: item.key,
+      color: item.color,
+      d: describeArc(startAngle, sweep),
+      title: `${item.name} · ${fmtMin(item.minutes)} · ${fmtPercent(item.percent)}%`,
+    }
   })
 })
 
@@ -258,7 +271,7 @@ const donutSegments = computed(() => {
 const recentRecords = ref<SessionVO[]>([])
 
 async function loadRecent() {
-  recentRecords.value = await listSessions({ limit: 16 })
+  recentRecords.value = await listSessions({ limit: 50 })
 }
 
 interface RecordItem {
@@ -338,8 +351,10 @@ const trend = computed(() => {
   }))
   const total = days.reduce((sum, day) => sum + day.minutes, 0)
   const average = days.length ? Math.round(total / days.length) : 0
-  return { width, height, top, bottom, left, innerH, points, polyline, area, grids, labels, average }
+  return { width, height, top, bottom, left, innerH, points, polyline, area, grids, labels, average, hasData: total > 0 }
 })
+
+const trendHover = ref<{ x: number; y: number; text: string } | null>(null)
 
 // ---------- 专注时间线 ----------
 const timelineAnchor = ref(dayjs())
@@ -379,6 +394,10 @@ const timelineDays = computed(() => {
     return { key, label: WEEK_LABELS[date.day()], events }
   })
 })
+
+const timelineEventCount = computed(() =>
+  timelineDays.value.reduce((sum, day) => sum + day.events.length, 0),
+)
 
 // ---------- 最佳专注时间 ----------
 const bestAnchor = ref(dayjs())
@@ -429,7 +448,7 @@ const best = computed(() => {
     const value = (max / 4) * index
     return { value, y: top + innerH - (value / max) * innerH, label: fmtMin(value) }
   })
-  return { width, height, left, top, innerW, innerH, bars, grids }
+  return { width, height, left, top, innerW, innerH, bars, grids, hasData: totals.some((value) => value > 0) }
 })
 
 // ---------- 年度热力图 ----------
@@ -445,6 +464,10 @@ const heatTotals = computed(() => {
   for (const day of heatDaily.value) totals.set(day.date, Math.round(day.totalSec / 60))
   return totals
 })
+
+const heatTotalMinutes = computed(() =>
+  Math.round(heatDaily.value.reduce((sum, day) => sum + day.totalSec, 0) / 60),
+)
 
 const heatCells = computed(() => {
   const year = heatYear.value
@@ -615,20 +638,34 @@ watch(heatYear, () => void run(loadHeat))
                   <path
                     v-for="segment in donutSegments"
                     :key="segment.key"
+                    :class="['donut-seg', focusedDetailItem && focusedDetailItem.key !== segment.key ? 'faded' : '']"
                     :d="segment.d"
                     :fill="segment.color"
                     :stroke="segment.color"
                     :stroke-width="DONUT_STROKE"
                     stroke-linejoin="round"
-                  />
+                    @mouseenter="hoveredDetailKey = segment.key"
+                    @mouseleave="hoveredDetailKey = ''"
+                    @click="activeDetailKey = activeDetailKey === segment.key ? '' : segment.key"
+                  >
+                    <title>{{ segment.title }}</title>
+                  </path>
                 </svg>
                 <div class="donut-hole">
-                  <strong>{{ fmtMin(detailTotal) }}</strong>
-                  <span>专注时长</span>
+                  <strong>{{ focusedDetailItem ? fmtMin(focusedDetailItem.minutes) : fmtMin(detailTotal) }}</strong>
+                  <span>{{ focusedDetailItem ? `${fmtPercent(focusedDetailItem.percent)}%` : '专注时长' }}</span>
+                  <em v-if="focusedDetailItem" class="donut-name">{{ focusedDetailItem.name }}</em>
                 </div>
               </div>
               <div v-if="detailItems.length" class="stats-distribution">
-                <div v-for="item in detailItems" :key="item.key" class="stats-dist-row">
+                <div
+                  v-for="item in detailItems"
+                  :key="item.key"
+                  :class="['stats-dist-row', activeDetailKey === item.key ? 'active' : '']"
+                  @click="activeDetailKey = activeDetailKey === item.key ? '' : item.key"
+                  @mouseenter="hoveredDetailKey = item.key"
+                  @mouseleave="hoveredDetailKey = ''"
+                >
                   <div class="stats-dist-head">
                     <span class="stats-dist-name">{{ item.name }}</span>
                     <span>{{ fmtMin(item.minutes) }} · {{ fmtPercent(item.percent) }}%</span>
@@ -686,7 +723,19 @@ watch(heatYear, () => void run(loadHeat))
               </div>
             </div>
             <p class="chart-sub">每日平均：<strong>{{ fmtMin(trend.average) }}</strong></p>
-            <svg class="line-chart" :viewBox="`0 0 ${trend.width} ${trend.height}`" role="img" aria-label="专注趋势图">
+            <svg
+              v-if="trend.hasData"
+              class="line-chart"
+              :viewBox="`0 0 ${trend.width} ${trend.height}`"
+              role="img"
+              :aria-label="`专注趋势，每日平均 ${fmtMin(trend.average)}`"
+            >
+              <defs>
+                <linearGradient id="trend-area-gradient" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#4772FA" stop-opacity="0.3" />
+                  <stop offset="100%" stop-color="#4772FA" stop-opacity="0" />
+                </linearGradient>
+              </defs>
               <g v-for="grid in trend.grids" :key="grid.value">
                 <line class="chart-grid-line" :x1="trend.left" :x2="trend.width - 12" :y1="grid.y" :y2="grid.y" />
                 <text class="chart-axis-label" :x="trend.left - 8" :y="grid.y + 3" text-anchor="end">{{ grid.label }}</text>
@@ -694,9 +743,14 @@ watch(heatYear, () => void run(loadHeat))
               <path v-if="trend.area" class="trend-area" :d="trend.area" />
               <polyline v-if="trend.points.length" class="trend-line" :points="trend.polyline" />
               <g v-for="point in trend.points" :key="point.key">
-                <circle class="trend-point" :cx="point.x" :cy="point.y" r="3.5">
-                  <title>{{ point.key }} · {{ fmtMin(point.minutes) }}</title>
-                </circle>
+                <circle
+                  class="trend-point"
+                  :cx="point.x"
+                  :cy="point.y"
+                  r="3.5"
+                  @mouseenter="trendHover = { x: point.x, y: point.y, text: `${point.key} · ${fmtMin(point.minutes)}` }"
+                  @mouseleave="trendHover = null"
+                />
               </g>
               <text
                 v-for="(label, index) in trend.labels"
@@ -706,7 +760,12 @@ watch(heatYear, () => void run(loadHeat))
                 :y="trend.height - 9"
                 text-anchor="middle"
               >{{ label.text }}</text>
+              <g v-if="trendHover" class="chart-tooltip" :transform="`translate(${trendHover.x}, ${trendHover.y})`" pointer-events="none">
+                <rect x="-56" y="-34" width="112" height="24" rx="5" />
+                <text x="0" y="-18" text-anchor="middle">{{ trendHover.text }}</text>
+              </g>
             </svg>
+            <p v-else class="empty chart-empty">暂无数据</p>
           </section>
 
           <section class="card chart-card">
@@ -718,7 +777,11 @@ watch(heatYear, () => void run(loadHeat))
                 <button class="icon-btn" title="下一周" aria-label="下一周" :disabled="timelineCurrent" @click="shiftTimeline(1)">›</button>
               </div>
             </div>
-            <div class="timeline-chart">
+            <div
+              class="timeline-chart"
+              role="img"
+              :aria-label="`专注时间线，${timelineLabel}，共 ${timelineEventCount} 次专注`"
+            >
               <div class="timeline-hours">
                 <span v-for="hour in [0, 4, 8, 12, 16, 20]" :key="hour" :style="{ top: `${(hour / 24) * 100}%` }">
                   {{ pad(hour) }}:00
@@ -758,7 +821,13 @@ watch(heatYear, () => void run(loadHeat))
                 <button class="icon-btn" title="下一月" aria-label="下一月" :disabled="bestCurrent" @click="shiftBest(1)">›</button>
               </div>
             </div>
-            <svg class="bar-chart" :viewBox="`0 0 ${best.width} ${best.height}`" role="img" aria-label="最佳专注时间柱状图">
+            <svg
+              v-if="best.hasData"
+              class="bar-chart"
+              :viewBox="`0 0 ${best.width} ${best.height}`"
+              role="img"
+              :aria-label="`最佳专注时间，${bestLabel}`"
+            >
               <g v-for="grid in best.grids" :key="grid.value">
                 <line class="chart-grid-line" :x1="best.left" :x2="best.left + best.innerW" :y1="grid.y" :y2="grid.y" />
                 <text class="chart-axis-label" :x="best.left - 8" :y="grid.y + 3" text-anchor="end">{{ grid.label }}</text>
@@ -785,6 +854,7 @@ watch(heatYear, () => void run(loadHeat))
                 >{{ bar.label }}</text>
               </g>
             </svg>
+            <p v-else class="empty chart-empty">暂无数据</p>
           </section>
 
           <section class="card chart-card heatmap-card">
@@ -808,7 +878,11 @@ watch(heatYear, () => void run(loadHeat))
                   {{ month.label }}
                 </span>
               </div>
-              <div class="heatmap-grid">
+              <div
+                class="heatmap-grid"
+                role="img"
+                :aria-label="`${heatYear} 年专注热力图，共 ${heatTotalMinutes} 分钟`"
+              >
                 <span
                   v-for="cell in heatCells"
                   :key="cell.key"
@@ -1007,7 +1081,7 @@ watch(heatYear, () => void run(loadHeat))
 
 .detail-content {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
+  grid-template-columns: 215px minmax(0, 1fr);
   align-items: center;
   gap: 28px;
   min-height: 270px;
@@ -1018,8 +1092,8 @@ watch(heatYear, () => void run(loadHeat))
   position: relative;
   display: grid;
   place-items: center;
-  width: 180px;
-  height: 180px;
+  width: 215px;
+  height: 215px;
 }
 
 .donut-svg {
@@ -1050,6 +1124,25 @@ watch(heatYear, () => void run(loadHeat))
   color: var(--muted);
 }
 
+.donut-name {
+  max-width: 120px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-style: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.donut-seg {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.donut-seg.faded {
+  opacity: 0.25;
+}
+
 .stats-distribution {
   display: flex;
   flex-direction: column;
@@ -1057,6 +1150,15 @@ watch(heatYear, () => void run(loadHeat))
   max-height: 250px;
   padding-right: 4px;
   overflow: auto;
+}
+
+.stats-dist-row {
+  cursor: pointer;
+}
+
+.stats-dist-row.active .stats-dist-name {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .stats-dist-head {
@@ -1103,9 +1205,11 @@ watch(heatYear, () => void run(loadHeat))
 }
 
 .stats-record-scroll {
-  max-height: 292px;
+  max-height: 256px;
   padding-right: 6px;
   overflow: auto;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10px, #000 calc(100% - 12px), transparent 100%);
 }
 
 .record-groups {
@@ -1142,7 +1246,7 @@ watch(heatYear, () => void run(loadHeat))
   position: absolute;
   top: 17px;
   bottom: -15px;
-  width: 1px;
+  width: 2px;
   background: var(--line);
 }
 
@@ -1174,14 +1278,14 @@ watch(heatYear, () => void run(loadHeat))
 }
 
 .record-time {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .record-duration {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-2);
   white-space: nowrap;
@@ -1191,7 +1295,7 @@ watch(heatYear, () => void run(loadHeat))
   margin-top: 2px;
   overflow: hidden;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.5;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1238,11 +1342,25 @@ watch(heatYear, () => void run(loadHeat))
 
 .chart-axis-label {
   fill: #9aa0a6;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .trend-area {
-  fill: rgba(71, 114, 250, 0.09);
+  fill: url(#trend-area-gradient);
+}
+
+.chart-tooltip rect {
+  fill: #202124;
+  opacity: 0.94;
+}
+
+.chart-tooltip text {
+  fill: #fff;
+  font-size: 10px;
+}
+
+.chart-empty {
+  padding: 36px 0;
 }
 
 .trend-line {
@@ -1342,14 +1460,14 @@ watch(heatYear, () => void run(loadHeat))
 
 .heatmap-months,
 .heatmap-grid {
-  min-width: 480px;
+  min-width: 528px;
   width: 100%;
 }
 
 .heatmap-months {
   display: grid;
-  grid-template-columns: repeat(53, minmax(6px, 1fr));
-  gap: 3px;
+  grid-template-columns: repeat(53, 8px);
+  gap: 2px;
   margin-bottom: 8px;
 }
 
@@ -1362,17 +1480,17 @@ watch(heatYear, () => void run(loadHeat))
 
 .heatmap-grid {
   display: grid;
-  grid-template-columns: repeat(53, minmax(6px, 1fr));
-  grid-template-rows: repeat(7, 10px);
+  grid-template-columns: repeat(53, 8px);
+  grid-template-rows: repeat(7, 8px);
   grid-auto-flow: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .heat-cell {
   display: block;
   width: 100%;
-  height: 10px;
-  border-radius: 2px;
+  height: 8px;
+  border-radius: 0;
   background: #edf0f5;
 }
 
@@ -1418,8 +1536,8 @@ watch(heatYear, () => void run(loadHeat))
 }
 
 .heatmap-legend .heat-cell {
-  width: 10px;
-  flex: 0 0 10px;
+  width: 8px;
+  flex: 0 0 8px;
 }
 
 .error-card {
