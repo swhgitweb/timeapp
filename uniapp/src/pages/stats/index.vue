@@ -55,25 +55,35 @@
         </view>
 
         <view class="detail-content">
-          <view class="donut" :style="donutStyle">
-            <view class="donut-hole">
-              <text class="donut-value">{{ fmtMin(detailTotal) }}</text>
-              <text class="donut-label">专注时长</text>
+          <view class="donut-wrap">
+            <view class="donut" :style="donutStyle">
+              <view class="donut-hole">
+                <text class="donut-value">{{ activeItem ? fmtMin(activeItem.minutes) : fmtMin(detailTotal) }}</text>
+                <text class="donut-label">{{ activeItem ? `${activeItem.percent}%` : '专注时长' }}</text>
+                <text v-if="activeItem" class="donut-name">{{ activeItem.name }}</text>
+              </view>
             </view>
+            <text class="donut-caption">{{ detailItems.length }} 个分类 · {{ detailRecords.length }} 次专注</text>
           </view>
-          <view v-if="detailItems.length" class="distribution">
-            <view v-for="item in detailItems" :key="item.key" class="dist-row">
+          <view v-if="displayItems.length" class="distribution">
+            <view
+              v-for="item in displayItems"
+              :key="item.key"
+              :class="['dist-row', activeDistKey === item.key ? 'active' : '']"
+              @tap="toggleDist(item.key)"
+            >
               <view class="dist-head">
                 <view class="dist-name">
                   <view class="dot" :style="{ background: item.color }"></view>
                   <text class="dist-text">{{ item.name }}</text>
                 </view>
-                <text class="dist-value">{{ fmtMin(item.minutes) }} · {{ item.percent }}%</text>
+                <text class="dist-value">{{ item.count }} 次 · {{ fmtMin(item.minutes) }} · {{ item.percent }}%</text>
               </view>
               <view class="dist-track">
                 <view class="dist-fill" :style="{ width: item.percent + '%', background: item.color }"></view>
               </view>
             </view>
+            <text class="dist-hint">点击图例可高亮对应扇区</text>
           </view>
           <text v-else class="empty">{{ detailLoading ? '加载中…' : '当前周期没有专注记录' }}</text>
         </view>
@@ -146,6 +156,10 @@
             <text :class="['nav-btn', timelineCurrent ? 'disabled' : '']" @tap="shiftTimeline(1)">›</text>
           </view>
         </view>
+        <view class="tl-summary">
+          <text class="tl-total">{{ fmtMin(timelineStat.totalMin) }}</text>
+          <text class="tl-total-label">本周专注 · {{ timelineStat.count }} 次</text>
+        </view>
         <view class="timeline">
           <view class="tl-hours">
             <text v-for="hour in [0, 6, 12, 18, 24]" :key="hour" class="tl-hour" :style="{ top: (hour / 24) * 100 + '%' }">
@@ -153,18 +167,60 @@
             </text>
           </view>
           <view class="tl-grid">
-            <view v-for="day in timelineDays" :key="day.key" class="tl-col">
+            <view
+              v-for="hour in [0, 6, 12, 18, 24]"
+              :key="'line-' + hour"
+              class="tl-line"
+              :style="{ top: (hour / 24) * 100 + '%' }"
+            ></view>
+            <view
+              v-for="day in timelineDays"
+              :key="day.key"
+              :class="['tl-col', day.isToday ? 'today' : '']"
+            >
+              <view v-if="day.isToday && timelineCurrent" class="tl-now" :style="{ top: nowPercent + '%' }"></view>
               <view
                 v-for="event in day.events"
                 :key="event.id"
                 class="tl-event"
                 :style="{ top: event.top + '%', height: event.height + '%', background: event.color }"
+                @tap.stop="timelineDetail = event"
               ></view>
+            </view>
+            <view v-if="!timelineRecords.length && !timelineLoading" class="tl-empty">
+              <text>{{ timelineCurrent ? '本周暂无专注记录' : '这一周暂无专注记录' }}</text>
             </view>
           </view>
         </view>
         <view class="tl-labels">
-          <text v-for="day in timelineDays" :key="day.key" class="tl-label">{{ day.label }} {{ day.date }}</text>
+          <view
+            v-for="day in timelineDays"
+            :key="day.key"
+            :class="['tl-label-wrap', day.isToday ? 'today' : '']"
+          >
+            <text class="tl-label">周{{ day.label }}</text>
+            <text class="tl-date">{{ day.date }}</text>
+            <text class="tl-day-total">{{ day.totalMin ? fmtMin(day.totalMin) : '—' }}</text>
+          </view>
+        </view>
+      </view>
+
+      <view v-if="timelineDetail" class="tl-detail-mask" @tap="timelineDetail = null">
+        <view class="tl-detail-card" @tap.stop>
+          <view class="tl-detail-head">
+            <view class="dot" :style="{ background: timelineDetail.color }"></view>
+            <text class="tl-detail-title">{{ timelineDetail.title }}</text>
+            <text class="tl-detail-close" @tap="timelineDetail = null">✕</text>
+          </view>
+          <view class="tl-detail-row"><text class="tl-detail-key">时间</text><text>{{ timelineDetail.timeText }}</text></view>
+          <view class="tl-detail-row"><text class="tl-detail-key">时长</text><text>{{ fmtMin(timelineDetail.minutes) }}</text></view>
+          <view class="tl-detail-row">
+            <text class="tl-detail-key">状态</text>
+            <text :class="timelineDetail.status === 'aborted' ? 'tl-aborted' : ''">
+              {{ timelineDetail.status === 'aborted' ? '已中断' : '已完成' }}
+            </text>
+          </view>
+          <text v-if="timelineDetail.note" class="tl-detail-note">{{ timelineDetail.note }}</text>
         </view>
       </view>
 
@@ -220,7 +276,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { listLists, listTasks } from '../../api/basic'
 import { getDaily, getSummary, listSessions } from '../../api/session'
@@ -376,14 +432,80 @@ const detailItems = computed<DistItem[]>(() => {
 
 const detailTotal = computed(() => detailItems.value.reduce((sum, item) => sum + item.minutes, 0))
 
+const MAX_SLICES = 5
+const OTHER_COLOR = '#c4c8ce'
+const activeDistKey = ref('')
+
+/** 按最大余数法分配百分比，保证图例合计为 100% */
+function withPercent(items: DistItem[]): DistItem[] {
+  const total = items.reduce((sum, item) => sum + item.sec, 0)
+  if (!total) return items.map((item) => ({ ...item, percent: 0 }))
+  const raw = items.map((item) => (item.sec / total) * 100)
+  const floors = raw.map((value) => Math.floor(value))
+  let rest = 100 - floors.reduce((sum, value) => sum + value, 0)
+  const order = raw
+    .map((value, index) => ({ index, fraction: value - floors[index] }))
+    .sort((a, b) => b.fraction - a.fraction)
+  for (let i = 0; i < order.length && rest > 0; i += 1) {
+    floors[order[i].index] += 1
+    rest -= 1
+  }
+  return items.map((item, index) => ({ ...item, percent: floors[index] }))
+}
+
+/** 饼图最多展示 5 个分类，其余合并为「其他」，避免扇区与图例过碎 */
+const displayItems = computed<DistItem[]>(() => {
+  const items = detailItems.value
+  if (items.length <= MAX_SLICES + 1) return withPercent(items)
+  const head = items.slice(0, MAX_SLICES)
+  const rest = items.slice(MAX_SLICES)
+  const sec = rest.reduce((sum, item) => sum + item.sec, 0)
+  return withPercent([
+    ...head,
+    {
+      key: 'other',
+      name: `其他 ${rest.length} 项`,
+      color: OTHER_COLOR,
+      sec,
+      minutes: Math.round(sec / 60),
+      count: rest.reduce((sum, item) => sum + item.count, 0),
+      percent: 0,
+    },
+  ])
+})
+
+const activeItem = computed(() => displayItems.value.find((item) => item.key === activeDistKey.value) || null)
+
+watch(detailItems, () => {
+  activeDistKey.value = ''
+})
+
+function toggleDist(key: string) {
+  activeDistKey.value = activeDistKey.value === key ? '' : key
+}
+
+function fadeColor(hex: string): string {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return '#e3e6ea'
+  const r = Number.parseInt(hex.slice(1, 3), 16)
+  const g = Number.parseInt(hex.slice(3, 5), 16)
+  const b = Number.parseInt(hex.slice(5, 7), 16)
+  const mix = (value: number) => Math.round(value + (255 - value) * 0.78)
+  const toHex = (value: number) => value.toString(16).padStart(2, '0')
+  return `#${toHex(mix(r))}${toHex(mix(g))}${toHex(mix(b))}`
+}
+
 const donutStyle = computed(() => {
-  const total = detailItems.value.reduce((sum, item) => sum + item.sec, 0)
+  const items = displayItems.value
+  const total = items.reduce((sum, item) => sum + item.sec, 0)
   if (!total) return { background: '#edf0f5' }
   let cursor = 0
-  const stops = detailItems.value.map((item) => {
+  const stops = items.map((item) => {
     const start = cursor
     cursor += (item.sec / total) * 100
-    return `${item.color} ${start}% ${cursor}%`
+    const color = activeDistKey.value && activeDistKey.value !== item.key
+      ? fadeColor(item.color)
+      : item.color
+    return `${color} ${start}% ${cursor}%`
   })
   return { background: `conic-gradient(${stops.join(',')})` }
 })
@@ -510,6 +632,24 @@ function shiftTrend(step: number) {
 
 const timelineAnchor = ref(new Date())
 const timelineRecords = ref<SessionVo[]>([])
+const timelineLoading = ref(false)
+const timelineDetail = ref<TimelineEvent | null>(null)
+const nowPercent = (() => {
+  const now = new Date()
+  return ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100
+})()
+
+interface TimelineEvent {
+  id: number
+  top: number
+  height: number
+  color: string
+  title: string
+  timeText: string
+  minutes: number
+  status: string
+  note: string
+}
 
 const timelineCurrent = computed(() => isCurrentPeriod(timelineAnchor.value, 'week'))
 const timelineLabel = computed(() => periodLabel(timelineAnchor.value, 'week'))
@@ -518,34 +658,58 @@ async function loadTimeline() {
   const start = periodStart(timelineAnchor.value, 'week')
   const from = dateStr(start)
   const to = dateStr(lastDayOfPeriod(timelineAnchor.value, 'week'))
+  timelineLoading.value = true
+  timelineDetail.value = null
   try {
     timelineRecords.value = await listSessions({ from, to, limit: 500 })
   } catch (e) {
     timelineRecords.value = []
+  } finally {
+    timelineLoading.value = false
   }
 }
 
 const timelineDays = computed(() => {
   const start = periodStart(timelineAnchor.value, 'week')
+  const todayKey = dateStr()
   return Array.from({ length: 7 }, (_, index) => {
     const date = addDays(start, index)
     const key = dateStr(date)
-    const events = timelineRecords.value
-      .filter((record) => (record.sessionDate || record.startedAt.slice(0, 10)) === key)
-      .map((record) => {
-        const started = new Date(record.startedAt)
-        const startMinutes = started.getHours() * 60 + started.getMinutes()
-        const minutes = Math.min(Math.round(record.durationSec / 60), 1440 - startMinutes)
-        return {
-          id: record.id,
-          top: (startMinutes / 1440) * 100,
-          height: Math.max(1.4, (minutes / 1440) * 100),
-          color: sessionColor(record),
-        }
-      })
-    return { key, label: WEEK_LABELS[date.getDay()], date: date.getDate(), events }
+    const records = timelineRecords.value.filter(
+      (record) => (record.sessionDate || record.startedAt.slice(0, 10)) === key,
+    )
+    const events: TimelineEvent[] = records.map((record) => {
+      const started = new Date(record.startedAt)
+      const ended = new Date(started.getTime() + record.durationSec * 1000)
+      const startMinutes = started.getHours() * 60 + started.getMinutes()
+      const minutes = Math.max(1, Math.min(Math.round(record.durationSec / 60), 1440 - startMinutes))
+      return {
+        id: record.id,
+        top: (startMinutes / 1440) * 100,
+        height: Math.max(2.2, (minutes / 1440) * 100),
+        color: sessionColor(record),
+        title: record.taskTitle || '未关联任务',
+        timeText: `${fmtTime(record.startedAt)}–${fmtTime(ended.toISOString())}`,
+        minutes,
+        status: record.status,
+        note: record.note || '',
+      }
+    })
+    return {
+      key,
+      label: WEEK_LABELS[date.getDay()],
+      date: date.getDate(),
+      isToday: key === todayKey,
+      totalMin: Math.round(records.reduce((sum, record) => sum + record.durationSec / 60, 0)),
+      events,
+    }
   })
 })
+
+const timelineStat = computed(() => ({
+  totalMin: timelineDays.value.reduce((sum, day) => sum + day.totalMin, 0),
+  count: timelineDays.value.reduce((sum, day) => sum + day.events.length, 0),
+}))
 
 function shiftTimeline(step: number) {
   if (step > 0 && timelineCurrent.value) return
@@ -826,35 +990,57 @@ onShow(() => {
   gap: 16px;
 }
 
+.donut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+}
+
 .donut {
-  width: 150px;
-  height: 150px;
+  width: 164px;
+  height: 164px;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 6px 18px rgba(71, 114, 250, 0.12);
 }
 
 .donut-hole {
-  width: 102px;
-  height: 102px;
+  width: 112px;
+  height: 112px;
   border-radius: 50%;
   background: #ffffff;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .donut-value {
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 650;
   color: #202124;
 }
 
 .donut-label {
-  font-size: 10px;
+  font-size: 10.5px;
+  color: #9aa0a6;
+}
+
+.donut-name {
+  max-width: 94px;
+  font-size: 9px;
+  color: #5f6368;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.donut-caption {
+  font-size: 10.5px;
   color: #9aa0a6;
 }
 
@@ -862,7 +1048,23 @@ onShow(() => {
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
+}
+
+.dist-row {
+  padding: 7px 8px 8px;
+  border-radius: 9px;
+  transition: background 0.18s;
+}
+
+.dist-row.active {
+  background: #f6f8ff;
+  box-shadow: inset 0 0 0 1px #e3e9ff;
+}
+
+.dist-row.active .dist-text {
+  color: #202124;
+  font-weight: 600;
 }
 
 .dist-head {
@@ -896,7 +1098,7 @@ onShow(() => {
 }
 
 .dist-value {
-  font-size: 10.5px;
+  font-size: 10px;
   color: #9aa0a6;
   flex: 0 0 auto;
 }
@@ -904,13 +1106,21 @@ onShow(() => {
 .dist-track {
   height: 6px;
   border-radius: 3px;
-  background: #f7f8fa;
+  background: #f3f5f8;
   overflow: hidden;
 }
 
 .dist-fill {
   height: 100%;
   border-radius: 3px;
+  transition: width 0.25s ease;
+}
+
+.dist-hint {
+  padding-top: 4px;
+  font-size: 9.5px;
+  color: #b0b4ba;
+  text-align: center;
 }
 
 /* 记录 */
@@ -1041,10 +1251,28 @@ onShow(() => {
 }
 
 /* 时间线 */
+.tl-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 6px 0 2px;
+}
+
+.tl-total {
+  font-size: 17px;
+  font-weight: 650;
+  color: #202124;
+}
+
+.tl-total-label {
+  font-size: 10.5px;
+  color: #9aa0a6;
+}
+
 .timeline {
   display: flex;
-  height: 210px;
-  margin-top: 4px;
+  height: 218px;
+  margin-top: 6px;
 }
 
 .tl-hours {
@@ -1064,39 +1292,180 @@ onShow(() => {
 }
 
 .tl-grid {
+  position: relative;
   flex: 1;
   display: flex;
   border-left: 1px solid #ebedf0;
   border-bottom: 1px solid #ebedf0;
 }
 
+.tl-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  height: 1px;
+  background: #f2f4f7;
+}
+
 .tl-col {
   position: relative;
   flex: 1;
   min-width: 0;
+  z-index: 1;
   border-right: 1px solid #ebedf0;
+}
+
+.tl-col.today {
+  background: #f8faff;
+}
+
+.tl-now {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  height: 1px;
+  background: #e05c5c;
 }
 
 .tl-event {
   position: absolute;
-  left: 18%;
-  width: 64%;
-  min-height: 3px;
-  border-radius: 2px;
-  opacity: 0.88;
+  left: 14%;
+  width: 72%;
+  z-index: 2;
+  min-height: 4px;
+  border-radius: 3px;
+  opacity: 0.9;
+  box-shadow: 0 1px 3px rgba(32, 33, 36, 0.14);
+}
+
+.tl-empty {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  color: #9aa0a6;
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .tl-labels {
   display: flex;
-  margin: 6px 0 0 38px;
+  margin: 7px 0 0 38px;
+}
+
+.tl-label-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
 }
 
 .tl-label {
-  flex: 1;
-  font-size: 9px;
+  font-size: 8.5px;
   color: #9aa0a6;
-  text-align: center;
   white-space: nowrap;
+}
+
+.tl-date {
+  font-size: 9.5px;
+  color: #5f6368;
+  line-height: 1.2;
+}
+
+.tl-day-total {
+  font-size: 8px;
+  color: #b0b4ba;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.tl-label-wrap.today .tl-date {
+  color: #4772fa;
+  font-weight: 700;
+}
+
+.tl-label-wrap.today .tl-day-total {
+  color: #4772fa;
+}
+
+.tl-detail-mask {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.tl-detail-card {
+  width: 100%;
+  padding: 18px 18px 26px;
+  background: #ffffff;
+  border-radius: 16px 16px 0 0;
+}
+
+.tl-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tl-detail-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #202124;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tl-detail-close {
+  padding: 2px 4px;
+  font-size: 15px;
+  color: #9aa0a6;
+}
+
+.tl-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid #f4f6f8;
+  font-size: 13px;
+  color: #202124;
+}
+
+.tl-detail-key {
+  color: #9aa0a6;
+  font-size: 12px;
+}
+
+.tl-aborted {
+  color: #e05c5c;
+}
+
+.tl-detail-note {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #5f6368;
+  line-height: 1.6;
 }
 
 /* 最佳时段 */
