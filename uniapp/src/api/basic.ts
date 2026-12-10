@@ -11,6 +11,13 @@ export function createList(name: string, color = '#4772FA'): Promise<TaskList> {
   return request<TaskList>({ url: '/lists', method: 'POST', data: { name, color } })
 }
 
+export function updateList(
+  id: number,
+  payload: { name: string; color: string; sortOrder: number; archived: boolean },
+): Promise<TaskList> {
+  return request<TaskList>({ url: `/lists/${id}`, method: 'PUT', data: payload })
+}
+
 export function deleteList(id: number): Promise<void> {
   return request<void>({ url: `/lists/${id}`, method: 'DELETE' })
 }
