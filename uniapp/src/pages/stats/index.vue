@@ -199,19 +199,15 @@
             <text :class="['nav-btn', timelineCurrent ? 'disabled' : '']" @tap="shiftTimeline(1)">›</text>
           </view>
         </view>
-        <view class="tl-summary">
-          <text class="tl-total">{{ fmtMin(timelineStat.totalMin) }}</text>
-          <text class="tl-total-label">本周专注 · {{ timelineStat.count }} 次</text>
-        </view>
         <view class="timeline">
           <view class="tl-hours">
-            <text v-for="hour in [0, 6, 12, 18, 24]" :key="hour" class="tl-hour" :style="{ top: (hour / 24) * 100 + '%' }">
+            <text v-for="hour in [0, 4, 8, 12, 16, 20]" :key="hour" class="tl-hour" :style="{ top: (hour / 24) * 100 + '%' }">
               {{ pad2(hour) }}:00
             </text>
           </view>
           <view class="tl-grid">
             <view
-              v-for="hour in [0, 6, 12, 18, 24]"
+              v-for="hour in [0, 4, 8, 12, 16, 20]"
               :key="'line-' + hour"
               class="tl-line"
               :style="{ top: (hour / 24) * 100 + '%' }"
@@ -219,9 +215,8 @@
             <view
               v-for="day in timelineDays"
               :key="day.key"
-              :class="['tl-col', day.isToday ? 'today' : '']"
+              class="tl-col"
             >
-              <view v-if="day.isToday && timelineCurrent" class="tl-now" :style="{ top: nowPercent + '%' }"></view>
               <view
                 v-for="event in day.events"
                 :key="event.id"
@@ -239,11 +234,9 @@
           <view
             v-for="day in timelineDays"
             :key="day.key"
-            :class="['tl-label-wrap', day.isToday ? 'today' : '']"
+            class="tl-label-wrap"
           >
             <text class="tl-label">周{{ day.label }}</text>
-            <text class="tl-date">{{ day.date }}</text>
-            <text class="tl-day-total">{{ day.totalMin ? fmtMin(day.totalMin) : '—' }}</text>
           </view>
         </view>
       </view>
@@ -351,6 +344,8 @@ import {
 const FALLBACK_COLOR = '#a5adba'
 const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六']
 const CHART_PALETTE = ['#4A8DF7', '#2BC7A0', '#F6C945', '#F26D7D', '#9B8AFB', '#4FC3F7']
+const TIMELINE_COMPLETED = '#4A7DF7'
+const TIMELINE_ABORTED = '#7FA6FF'
 const DONUT_OUTER = 92
 const DONUT_INNER = 74
 const DONUT_STROKE = 5
@@ -515,8 +510,7 @@ const detailItems = computed<DistItem[]>(() => {
     const byList = groupMode.value === 'list'
     const key = distKeyOf(record)
     const name = byList ? (list?.name || '未关联任务') : (record.taskTitle || '未关联任务')
-    const color = byList ? (list?.color || FALLBACK_COLOR) : sessionColor(record)
-    const item = groups.get(key) ?? { key, name, color, sec: 0, count: 0 }
+    const item = groups.get(key) ?? { key, name, color: FALLBACK_COLOR, sec: 0, count: 0 }
     item.sec += Math.max(0, record.durationSec)
     item.count += 1
     groups.set(key, item)
@@ -525,7 +519,7 @@ const detailItems = computed<DistItem[]>(() => {
   return decorateItems(
     sorted.map((item, index) => ({
       ...item,
-      color: groupMode.value === 'task' ? CHART_PALETTE[index % CHART_PALETTE.length] : item.color,
+      color: CHART_PALETTE[index % CHART_PALETTE.length],
     })),
   )
 })
@@ -794,10 +788,6 @@ const timelineAnchor = ref(new Date())
 const timelineRecords = ref<SessionVo[]>([])
 const timelineLoading = ref(false)
 const timelineDetail = ref<TimelineEvent | null>(null)
-const nowPercent = (() => {
-  const now = new Date()
-  return ((now.getHours() * 60 + now.getMinutes()) / 1440) * 100
-})()
 
 interface TimelineEvent {
   id: number
@@ -831,7 +821,6 @@ async function loadTimeline() {
 
 const timelineDays = computed(() => {
   const start = periodStart(timelineAnchor.value, 'week')
-  const todayKey = dateStr()
   return Array.from({ length: 7 }, (_, index) => {
     const date = addDays(start, index)
     const key = dateStr(date)
@@ -847,7 +836,7 @@ const timelineDays = computed(() => {
         id: record.id,
         top: (startMinutes / 1440) * 100,
         height: Math.max(2.2, (minutes / 1440) * 100),
-        color: sessionColor(record),
+        color: record.status === 'aborted' ? TIMELINE_ABORTED : TIMELINE_COMPLETED,
         title: record.taskTitle || '未关联任务',
         timeText: `${fmtTime(record.startedAt)}–${fmtTime(ended.toISOString())}`,
         minutes,
@@ -858,18 +847,10 @@ const timelineDays = computed(() => {
     return {
       key,
       label: WEEK_LABELS[date.getDay()],
-      date: date.getDate(),
-      isToday: key === todayKey,
-      totalMin: Math.round(records.reduce((sum, record) => sum + record.durationSec / 60, 0)),
       events,
     }
   })
 })
-
-const timelineStat = computed(() => ({
-  totalMin: timelineDays.value.reduce((sum, day) => sum + day.totalMin, 0),
-  count: timelineDays.value.reduce((sum, day) => sum + day.events.length, 0),
-}))
 
 function shiftTimeline(step: number) {
   if (step > 0 && timelineCurrent.value) return
@@ -1511,28 +1492,10 @@ onShow(() => {
 }
 
 /* 时间线 */
-.tl-summary {
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  margin: 6px 0 2px;
-}
-
-.tl-total {
-  font-size: 17px;
-  font-weight: 650;
-  color: #202124;
-}
-
-.tl-total-label {
-  font-size: 10.5px;
-  color: #9aa0a6;
-}
-
 .timeline {
   display: flex;
-  height: 218px;
-  margin-top: 6px;
+  height: 230px;
+  margin-top: 8px;
 }
 
 .tl-hours {
@@ -1555,8 +1518,7 @@ onShow(() => {
   position: relative;
   flex: 1;
   display: flex;
-  border-left: 1px solid #ebedf0;
-  border-bottom: 1px solid #ebedf0;
+  border-bottom: 1px dashed #e6e9ef;
 }
 
 .tl-line {
@@ -1564,8 +1526,8 @@ onShow(() => {
   left: 0;
   right: 0;
   z-index: 0;
-  height: 1px;
-  background: #f2f4f7;
+  height: 0;
+  border-top: 1px dashed #e6e9ef;
 }
 
 .tl-col {
@@ -1573,31 +1535,15 @@ onShow(() => {
   flex: 1;
   min-width: 0;
   z-index: 1;
-  border-right: 1px solid #ebedf0;
-}
-
-.tl-col.today {
-  background: #f8faff;
-}
-
-.tl-now {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 3;
-  height: 1px;
-  background: #e05c5c;
 }
 
 .tl-event {
   position: absolute;
-  left: 14%;
-  width: 72%;
+  left: 0;
+  width: 100%;
   z-index: 2;
   min-height: 4px;
-  border-radius: 3px;
-  opacity: 0.9;
-  box-shadow: 0 1px 3px rgba(32, 33, 36, 0.14);
+  border-radius: 0;
 }
 
 .tl-empty {
@@ -1624,37 +1570,14 @@ onShow(() => {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 1px;
+  justify-content: center;
 }
 
 .tl-label {
   font-size: 8.5px;
   color: #9aa0a6;
   white-space: nowrap;
-}
-
-.tl-date {
-  font-size: 9.5px;
-  color: #5f6368;
-  line-height: 1.2;
-}
-
-.tl-day-total {
-  font-size: 8px;
-  color: #b0b4ba;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
-.tl-label-wrap.today .tl-date {
-  color: #4772fa;
-  font-weight: 700;
-}
-
-.tl-label-wrap.today .tl-day-total {
-  color: #4772fa;
 }
 
 .tl-detail-mask {

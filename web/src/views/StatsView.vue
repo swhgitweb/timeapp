@@ -15,6 +15,8 @@ type Period = 'day' | 'week' | 'month'
 const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六']
 const FALLBACK_COLOR = '#a5adba'
 const CHART_PALETTE = ['#4A8DF7', '#2BC7A0', '#F6C945', '#F26D7D', '#9B8AFB', '#4FC3F7']
+const TIMELINE_COMPLETED = '#4A7DF7'
+const TIMELINE_ABORTED = '#7FA6FF'
 const DONUT_OUTER = 92
 const DONUT_INNER = 74
 const DONUT_STROKE = 5
@@ -194,8 +196,7 @@ const detailItems = computed<DistItem[]>(() => {
     const byList = groupMode.value === 'list'
     const key = byList ? (list ? `list-${list.id}` : 'unlinked') : `task-${record.taskTitle || '未关联任务'}`
     const name = byList ? (list?.name || '未关联任务') : (record.taskTitle || '未关联任务')
-    const color = byList ? (list?.color || FALLBACK_COLOR) : sessionColor(record)
-    const item = groups.get(key) ?? { key, name, color, sec: 0, count: 0 }
+    const item = groups.get(key) ?? { key, name, color: FALLBACK_COLOR, sec: 0, count: 0 }
     item.sec += Math.max(0, record.durationSec)
     item.count += 1
     groups.set(key, item)
@@ -205,7 +206,7 @@ const detailItems = computed<DistItem[]>(() => {
   const maxSec = sorted.length ? sorted[0].sec : 0
   return sorted.map((item, index) => ({
     ...item,
-    color: groupMode.value === 'task' ? CHART_PALETTE[index % CHART_PALETTE.length] : item.color,
+    color: CHART_PALETTE[index % CHART_PALETTE.length],
     minutes: Math.round(item.sec / 60),
     percent: totalSec ? (item.sec / totalSec) * 100 : 0,
     barPercent: maxSec ? (item.sec / maxSec) * 100 : 0,
@@ -371,11 +372,11 @@ const timelineDays = computed(() => {
           id: record.id,
           top: (startMinutes / 1440) * 100,
           height: Math.max(1.4, (minutes / 1440) * 100),
-          color: sessionColor(record),
+          color: record.status === 'aborted' ? TIMELINE_ABORTED : TIMELINE_COMPLETED,
           title: `${record.taskTitle || '未关联任务'} · ${started.format('HH:mm')} · ${fmtMin(minutes)}`,
         }
       })
-    return { key, label: WEEK_LABELS[date.day()], date: date.date(), events }
+    return { key, label: WEEK_LABELS[date.day()], events }
   })
 })
 
@@ -719,11 +720,17 @@ watch(heatYear, () => void run(loadHeat))
             </div>
             <div class="timeline-chart">
               <div class="timeline-hours">
-                <span v-for="hour in [0, 4, 8, 12, 16, 20, 24]" :key="hour" :style="{ top: `${(hour / 24) * 100}%` }">
+                <span v-for="hour in [0, 4, 8, 12, 16, 20]" :key="hour" :style="{ top: `${(hour / 24) * 100}%` }">
                   {{ pad(hour) }}:00
                 </span>
               </div>
               <div class="timeline-grid">
+                <span
+                  v-for="hour in [0, 4, 8, 12, 16, 20]"
+                  :key="`line-${hour}`"
+                  class="timeline-line"
+                  :style="{ top: `${(hour / 24) * 100}%` }"
+                ></span>
                 <div v-for="day in timelineDays" :key="day.key" class="timeline-day">
                   <div
                     v-for="event in day.events"
@@ -736,7 +743,7 @@ watch(heatYear, () => void run(loadHeat))
               </div>
             </div>
             <div class="timeline-labels">
-              <span v-for="day in timelineDays" :key="day.key">{{ day.label }} {{ day.date }}</span>
+              <span v-for="day in timelineDays" :key="day.key">{{ day.label }}</span>
             </div>
           </section>
         </div>
@@ -1262,8 +1269,8 @@ watch(heatYear, () => void run(loadHeat))
 
 .timeline-chart {
   display: flex;
-  height: 230px;
-  margin-top: 6px;
+  height: 240px;
+  margin-top: 8px;
 }
 
 .timeline-hours {
@@ -1282,35 +1289,35 @@ watch(heatYear, () => void run(loadHeat))
   white-space: nowrap;
 }
 
-.timeline-hours span:last-child {
-  transform: translateY(-100%);
-}
-
 .timeline-grid {
+  position: relative;
   flex: 1;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   height: 100%;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
-  background-image: linear-gradient(to bottom, #edf0f4 1px, transparent 1px);
-  background-size: 100% calc(100% / 6);
+  border-bottom: 1px dashed var(--line);
+}
+
+.timeline-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  border-top: 1px dashed var(--line);
 }
 
 .timeline-day {
   position: relative;
+  z-index: 1;
   min-width: 0;
-  border-left: 1px solid var(--line);
 }
 
 .timeline-event {
   position: absolute;
-  left: 17%;
-  width: 66%;
+  left: 0;
+  width: 100%;
   min-height: 4px;
-  border-radius: 3px;
-  opacity: 0.86;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+  border-radius: 0;
 }
 
 .timeline-labels {
