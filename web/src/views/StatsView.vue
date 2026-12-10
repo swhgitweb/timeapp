@@ -413,17 +413,6 @@ const trendOption = computed<EChartsOption>(() => {
   }
 })
 
-const hoverTip = ref<{ x: number; y: number; text: string } | null>(null)
-
-function showHoverTip(event: MouseEvent, text: string) {
-  if (!text) return
-  hoverTip.value = { x: event.clientX, y: event.clientY, text }
-}
-
-function hideHoverTip() {
-  hoverTip.value = null
-}
-
 // ---------- 专注时间线 ----------
 const timelineAnchor = ref(dayjs())
 const timelineRecords = ref<SessionVO[]>([])
@@ -444,28 +433,113 @@ const timelineDays = computed(() => {
   const start = periodStart(timelineAnchor.value, 'week')
   return Array.from({ length: 7 }, (_, index) => {
     const date = start.add(index, 'day')
-    const key = date.format('YYYY-MM-DD')
-    const events = timelineRecords.value
-      .filter((record) => record.sessionDate === key)
-      .map((record) => {
-        const started = dayjs(record.startedAt)
-        const startMinutes = started.hour() * 60 + started.minute()
-        const minutes = Math.min(Math.round(record.durationSec / 60), 1440 - startMinutes)
-        return {
-          id: record.id,
-          top: (startMinutes / 1440) * 100,
-          height: Math.max(1.4, (minutes / 1440) * 100),
-          color: record.status === 'aborted' ? TIMELINE_ABORTED : TIMELINE_COMPLETED,
-          title: `${record.taskTitle || '未关联任务'} · ${started.format('HH:mm')} · ${fmtMin(minutes)}`,
-        }
-      })
-    return { key, label: WEEK_LABELS[date.day()], events }
+    return {
+      key: date.format('YYYY-MM-DD'),
+      label: WEEK_LABELS[date.day()],
+    }
   })
 })
 
-const timelineEventCount = computed(() =>
-  timelineDays.value.reduce((sum, day) => sum + day.events.length, 0),
-)
+const timelineEventCount = computed(() => timelineRecords.value.length)
+
+const timelineOption = computed<EChartsOption>(() => {
+  const days = timelineDays.value
+  const data = timelineRecords.value
+    .map((record) => {
+      const dayIndex = days.findIndex((day) => day.key === record.sessionDate)
+      if (dayIndex < 0) return null
+      const started = dayjs(record.startedAt)
+      const startMinutes = started.hour() * 60 + started.minute() + started.second() / 60
+      const minutes = Math.max(Math.min(record.durationSec / 60, 1440 - startMinutes), 1)
+      return {
+        name: record.taskTitle || '未关联任务',
+        value: [dayIndex, startMinutes / 60, minutes / 60],
+        itemStyle: { color: record.status === 'aborted' ? TIMELINE_ABORTED : TIMELINE_COMPLETED },
+        record,
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+  return {
+    animationDuration: 260,
+    aria: {
+      enabled: true,
+      label: { description: `专注时间线，${timelineLabel.value}，共 ${data.length} 次专注` },
+    },
+    grid: { left: 42, right: 10, top: 12, bottom: 30 },
+    tooltip: {
+      trigger: 'item',
+      backgroundColor: '#202124',
+      borderWidth: 0,
+      textStyle: { color: '#fff', fontSize: 11 },
+      formatter: (params: unknown) => {
+        const item = params as { data?: { record?: SessionVO } }
+        const record = item.data?.record
+        if (!record) return ''
+        return `${record.taskTitle || '未关联任务'}<br/>${dayjs(record.startedAt).format('HH:mm')} · ${fmtMin(record.durationSec / 60)}`
+      },
+    },
+    xAxis: {
+      type: 'category',
+      data: days.map((day) => `周${day.label}`),
+      axisLine: { lineStyle: { color: '#ebedf0' } },
+      axisTick: { show: false },
+      splitLine: { show: false },
+      axisLabel: { color: '#9aa0a6', fontSize: 12 },
+    },
+    yAxis: {
+      type: 'value',
+      min: 0,
+      max: 24,
+      inverse: true,
+      interval: 4,
+      axisLabel: { color: '#9aa0a6', fontSize: 10, formatter: (value: number) => `${pad(value)}:00` },
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { color: '#edf0f4', type: 'dashed' } },
+    },
+    series: [
+      {
+        type: 'custom',
+        tooltip: {
+          trigger: 'item',
+          backgroundColor: '#202124',
+          borderWidth: 0,
+          textStyle: { color: '#fff', fontSize: 11 },
+          formatter: (params: unknown) => {
+            const item = params as { data?: { record?: SessionVO } }
+            const record = item.data?.record
+            if (!record) return ''
+            return `${record.taskTitle || '未关联任务'}<br/>${dayjs(record.startedAt).format('HH:mm')} · ${fmtMin(record.durationSec / 60)}`
+          },
+        },
+        renderItem: (params: any, api: any) => {
+          const dayIndex = Number(api.value(0))
+          const startHour = Number(api.value(1))
+          const duration = Number(api.value(2))
+          const start = api.coord([dayIndex, startHour])
+          const end = api.coord([dayIndex, startHour + duration])
+          const bandWidth = api.size([1, 0])[0]
+          const width = Math.max(bandWidth * 0.9, 4)
+          const height = Math.max(end[1] - start[1], 4)
+          return {
+            type: 'rect',
+            shape: {
+              x: start[0] - width / 2,
+              y: start[1],
+              width,
+              height,
+            },
+            style: {
+              fill: params.data?.itemStyle?.color || TIMELINE_COMPLETED,
+            },
+          }
+        },
+        data,
+        encode: { x: 0, y: [1, 2], tooltip: [1, 2] },
+      },
+    ],
+  }
+})
 
 // ---------- 最佳专注时间 ----------
 const bestAnchor = ref(dayjs())
@@ -570,43 +644,68 @@ const heatTotalMinutes = computed(() =>
   Math.round(heatDaily.value.reduce((sum, day) => sum + day.totalSec, 0) / 60),
 )
 
-const heatCells = computed(() => {
+const heatData = computed(() => {
   const year = heatYear.value
   const first = dayjs(`${year}-01-01`)
-  const gridStart = first.subtract((first.day() + 6) % 7, 'day')
-  const cells: { key: string; empty: boolean; level: number; today: boolean; title: string }[] = []
-  for (let week = 0; week < 53; week++) {
-    for (let weekday = 0; weekday < 7; weekday++) {
-      const date = gridStart.add(week * 7 + weekday, 'day')
-      if (date.year() !== year) {
-        cells.push({ key: `empty-${week}-${weekday}`, empty: true, level: 0, today: false, title: '' })
-        continue
-      }
-      const key = date.format('YYYY-MM-DD')
-      const minutes = heatTotals.value.get(key) || 0
-      const level = minutes === 0 ? 0 : minutes <= 60 ? 1 : minutes <= 180 ? 2 : minutes <= 300 ? 3 : 4
-      cells.push({
-        key,
-        empty: false,
-        level,
-        today: key === todayKey,
-        title: `${date.format('M月D日')} · ${fmtMin(minutes)}`,
-      })
-    }
-  }
-  return cells
-})
-
-const heatMonths = computed(() => {
-  const year = heatYear.value
-  const first = dayjs(`${year}-01-01`)
-  const gridStart = first.subtract((first.day() + 6) % 7, 'day')
-  return [0, 3, 6, 9].map((month) => {
-    const date = dayjs(`${year}-${pad(month + 1)}-01`)
-    const week = Math.round(date.diff(gridStart, 'day') / 7)
-    return { label: `${month + 1}月`, column: week + 1 }
+  const last = dayjs(`${year}-12-31`)
+  const days = last.diff(first, 'day') + 1
+  return Array.from({ length: days }, (_, index) => {
+    const date = first.add(index, 'day').format('YYYY-MM-DD')
+    return [date, heatTotals.value.get(date) || 0]
   })
 })
+
+const heatOption = computed<EChartsOption>(() => ({
+  animationDuration: 260,
+  aria: {
+    enabled: true,
+    label: { description: `${heatYear.value} 年专注热力图，共 ${fmtMin(heatTotalMinutes.value)}` },
+  },
+  tooltip: {
+    backgroundColor: '#202124',
+    borderWidth: 0,
+    textStyle: { color: '#fff', fontSize: 11 },
+    formatter: (params: unknown) => {
+      const item = params as { value?: [string, number] }
+      const [date, minutes] = item.value || ['', 0]
+      return `${dayjs(date).format('M月D日')} · ${fmtMin(minutes)}`
+    },
+  },
+  visualMap: {
+    show: false,
+    type: 'piecewise',
+    pieces: [
+      { min: 301, color: '#4772FA' },
+      { min: 181, max: 300, color: '#6f92fc' },
+      { min: 61, max: 180, color: '#a9beff' },
+      { min: 1, max: 60, color: '#dbe5ff' },
+      { value: 0, color: '#edf0f5' },
+    ],
+    outOfRange: { color: '#edf0f5' },
+  },
+  calendar: {
+    top: 28,
+    bottom: 6,
+    left: 30,
+    right: 6,
+    range: `${heatYear.value}`,
+    firstDay: 1,
+    cellSize: ['auto', 10],
+    itemStyle: { color: '#edf0f5' },
+    yearLabel: { show: false },
+    monthLabel: { color: '#9aa0a6', fontSize: 10, nameMap: 'ZH' },
+    dayLabel: { color: '#9aa0a6', fontSize: 10, nameMap: 'ZH' },
+    splitLine: { show: false },
+  },
+  series: [
+    {
+      type: 'heatmap',
+      coordinateSystem: 'calendar',
+      data: heatData.value,
+      itemStyle: { borderWidth: 2, borderColor: '#fff' },
+    },
+  ],
+}))
 
 // ---------- 周期翻页 ----------
 function shiftAnchor(anchor: { value: Dayjs }, period: Period, step: number) {
@@ -822,38 +921,8 @@ watch(heatYear, () => void run(loadHeat))
                 <button class="icon-btn" title="下一周" aria-label="下一周" :disabled="timelineCurrent" @click="shiftTimeline(1)">›</button>
               </div>
             </div>
-            <div
-              class="timeline-chart"
-              role="img"
-              :aria-label="`专注时间线，${timelineLabel}，共 ${timelineEventCount} 次专注`"
-            >
-              <div class="timeline-hours">
-                <span v-for="hour in [0, 4, 8, 12, 16, 20]" :key="hour" :style="{ top: `${(hour / 24) * 100}%` }">
-                  {{ pad(hour) }}:00
-                </span>
-              </div>
-              <div class="timeline-grid">
-                <span
-                  v-for="hour in [0, 4, 8, 12, 16, 20]"
-                  :key="`line-${hour}`"
-                  class="timeline-line"
-                  :style="{ top: `${(hour / 24) * 100}%` }"
-                ></span>
-                <div v-for="day in timelineDays" :key="day.key" class="timeline-day">
-                  <div
-                    v-for="event in day.events"
-                    :key="event.id"
-                    class="timeline-event"
-                    :style="{ top: `${event.top}%`, height: `${event.height}%`, background: event.color }"
-                    @mouseenter="showHoverTip($event, event.title)"
-                    @mouseleave="hideHoverTip"
-                  ></div>
-                </div>
-              </div>
-            </div>
-            <div class="timeline-labels">
-              <span v-for="day in timelineDays" :key="day.key">{{ day.label }}</span>
-            </div>
+            <EChart v-if="timelineEventCount" :option="timelineOption" height="230px" />
+            <p v-else class="empty chart-empty">暂无数据</p>
           </section>
         </div>
 
@@ -887,25 +956,7 @@ watch(heatYear, () => void run(loadHeat))
               </div>
             </div>
             <div class="heatmap-scroll">
-              <div class="heatmap-months">
-                <span v-for="month in heatMonths" :key="month.label" :style="{ gridColumn: month.column }">
-                  {{ month.label }}
-                </span>
-              </div>
-              <div
-                class="heatmap-grid"
-                role="img"
-                :aria-label="`${heatYear} 年专注热力图，共 ${heatTotalMinutes} 分钟`"
-              >
-                <span
-                  v-for="cell in heatCells"
-                  :key="cell.key"
-                  class="heat-cell"
-                  :class="[`level-${cell.level}`, { empty: cell.empty, today: cell.today }]"
-                  @mouseenter="showHoverTip($event, cell.title)"
-                  @mouseleave="hideHoverTip"
-                ></span>
-              </div>
+              <EChart :option="heatOption" height="190px" />
               <div class="heatmap-legend">
                 <span><i class="heat-cell level-0"></i>0m</span>
                 <span><i class="heat-cell level-1"></i>0-1h</span>
@@ -918,11 +969,6 @@ watch(heatYear, () => void run(loadHeat))
         </div>
       </template>
     </div>
-    <div
-      v-if="hoverTip"
-      class="hover-tip"
-      :style="{ left: `${hoverTip.x}px`, top: `${hoverTip.y}px` }"
-    >{{ hoverTip.text }}</div>
   </main>
 </template>
 
@@ -1346,121 +1392,13 @@ watch(heatYear, () => void run(loadHeat))
   padding: 36px 0;
 }
 
-.hover-tip {
-  position: fixed;
-  z-index: 80;
-  padding: 5px 8px;
-  border-radius: 6px;
-  background: rgba(32, 33, 36, 0.94);
-  color: #fff;
-  font-size: 11px;
-  line-height: 1.3;
-  white-space: nowrap;
-  pointer-events: none;
-  transform: translate(-50%, calc(-100% - 10px));
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-}
-
-.timeline-chart {
-  display: flex;
-  height: 240px;
-  margin-top: 8px;
-}
-
-.timeline-hours {
-  position: relative;
-  flex: 0 0 40px;
-  height: 100%;
-}
-
-.timeline-hours span {
-  position: absolute;
-  right: 8px;
-  color: var(--muted);
-  font-size: 9px;
-  line-height: 1;
-  transform: translateY(-50%);
-  white-space: nowrap;
-}
-
-.timeline-grid {
-  position: relative;
-  flex: 1;
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  height: 100%;
-  border-bottom: 1px dashed var(--line);
-}
-
-.timeline-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  z-index: 0;
-  border-top: 1px dashed var(--line);
-}
-
-.timeline-day {
-  position: relative;
-  z-index: 1;
-  min-width: 0;
-}
-
-.timeline-event {
-  position: absolute;
-  left: 0;
-  width: 100%;
-  min-height: 4px;
-  border-radius: 0;
-  cursor: pointer;
-}
-
-.timeline-labels {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  margin: 8px 0 0 40px;
-}
-
-.timeline-labels span {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 10px;
-  text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .heatmap-scroll {
   padding: 12px 2px 4px;
   overflow-x: auto;
 }
 
-.heatmap-months,
-.heatmap-grid {
+.heatmap-scroll :deep(.echart) {
   min-width: 528px;
-  width: 100%;
-}
-
-.heatmap-months {
-  display: grid;
-  grid-template-columns: repeat(53, 8px);
-  gap: 2px;
-  margin-bottom: 8px;
-}
-
-.heatmap-months span {
-  grid-row: 1;
-  color: var(--muted);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.heatmap-grid {
-  display: grid;
-  grid-template-columns: repeat(53, 8px);
-  grid-template-rows: repeat(7, 8px);
-  grid-auto-flow: column;
-  gap: 2px;
 }
 
 .heat-cell {
@@ -1469,16 +1407,6 @@ watch(heatYear, () => void run(loadHeat))
   height: 8px;
   border-radius: 0;
   background: #edf0f5;
-  cursor: pointer;
-}
-
-.heat-cell.empty {
-  visibility: hidden;
-}
-
-.heat-cell.today {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .heat-cell.level-1 {
@@ -1638,10 +1566,6 @@ watch(heatYear, () => void run(loadHeat))
 
   .record-time {
     font-size: 10.5px;
-  }
-
-  .timeline-labels span {
-    font-size: 9px;
   }
 }
 </style>
