@@ -5,7 +5,10 @@
         <text class="head-title">专注记录</text>
         <text class="head-sub">{{ countText }} · 回顾每一次专注</text>
       </view>
-      <text class="add-btn" @tap="openCreate">+ 补记</text>
+      <view class="head-actions">
+        <text class="head-manage" @tap="toggleManage">{{ manageMode ? '完成' : '管理' }}</text>
+        <text v-if="!manageMode" class="add-btn" @tap="openCreate">+ 补记</text>
+      </view>
     </view>
 
     <view class="range-row">
@@ -19,6 +22,15 @@
       </view>
     </view>
 
+    <view v-if="manageMode" class="manage-bar">
+      <text class="manage-all" @tap="toggleSelectAll">{{ allSelected ? '取消全选' : '全选' }}</text>
+      <text class="manage-count">已选 {{ selectedIds.length }} 条</text>
+      <view class="manage-actions">
+        <text :class="['manage-btn', selectedIds.length ? '' : 'disabled']" @tap="batchRemove">批量删除</text>
+        <text class="manage-btn danger" @tap="clearAll">清空</text>
+      </view>
+    </view>
+
     <view v-if="loading" class="empty">加载中…</view>
     <view v-else-if="!groups.length" class="empty">暂无专注记录，去专注或补记一次吧</view>
 
@@ -27,7 +39,15 @@
         <text class="group-date">{{ group.label }}</text>
         <text class="group-total">{{ fmtDuration(group.totalSec) }}</text>
       </view>
-      <view v-for="item in group.items" :key="item.id" class="row" @tap="openEdit(item)">
+      <view
+        v-for="item in group.items"
+        :key="item.id"
+        :class="['row', manageMode && selectedIds.includes(item.id) ? 'selected' : '']"
+        @tap="onRowTap(item)"
+      >
+        <view v-if="manageMode" :class="['checkbox', selectedIds.includes(item.id) ? 'checked' : '']">
+          <text v-if="selectedIds.includes(item.id)" class="checkbox-mark">✓</text>
+        </view>
         <view class="row-main">
           <view class="row-line">
             <text class="row-title">{{ item.taskTitle || '未命名专注' }}</text>
@@ -41,7 +61,7 @@
           </view>
           <text v-if="item.note" class="row-note">{{ item.note }}</text>
         </view>
-        <text class="row-del" @tap.stop="remove(item)">删除</text>
+        <text v-if="!manageMode" class="row-del" @tap.stop="remove(item)">删除</text>
       </view>
     </view>
 
@@ -58,7 +78,7 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SessionEditor from '../../components/SessionEditor.vue'
-import { deleteSession, listSessions } from '../../api/session'
+import { batchDeleteSessions, clearSessions, deleteSession, listSessions } from '../../api/session'
 import type { SessionVo } from '../../api/types'
 import { dateStr, dayLabel, fmtDuration, fmtTime, monthRange, weekRange } from '../../utils/time'
 
@@ -78,6 +98,13 @@ const loading = ref(false)
 const editorOpen = ref(false)
 const editingSession = ref<SessionVo | null>(null)
 
+const manageMode = ref(false)
+const selectedIds = ref<number[]>([])
+
+const allSelected = computed(
+  () => sessions.value.length > 0 && selectedIds.value.length === sessions.value.length,
+)
+
 const groups = computed(() => {
   const map = new Map<string, SessionVo[]>()
   for (const item of sessions.value) {
@@ -95,19 +122,20 @@ const groups = computed(() => {
 
 const countText = computed(() => (loading.value ? '正在加载…' : `共 ${sessions.value.length} 条记录`))
 
+function rangeParams(): { from?: string; to?: string } {
+  if (range.value === 'today') {
+    const day = dateStr()
+    return { from: day, to: day }
+  }
+  if (range.value === 'week') return weekRange()
+  if (range.value === 'month') return monthRange()
+  return {}
+}
+
 async function load() {
   loading.value = true
   try {
-    let params: { from?: string; to?: string; limit?: number } = { limit: 200 }
-    if (range.value === 'today') {
-      const day = dateStr()
-      params = { from: day, to: day, limit: 200 }
-    } else if (range.value === 'week') {
-      params = { ...weekRange(), limit: 200 }
-    } else if (range.value === 'month') {
-      params = { ...monthRange(), limit: 200 }
-    }
-    sessions.value = await listSessions(params)
+    sessions.value = await listSessions({ ...rangeParams(), limit: 200 })
   } catch (e) {
     uni.showToast({ title: e instanceof Error ? e.message : '加载失败', icon: 'none' })
   } finally {
@@ -118,6 +146,7 @@ async function load() {
 function switchRange(key: RangeKey) {
   if (range.value === key) return
   range.value = key
+  selectedIds.value = []
   load()
 }
 
@@ -159,6 +188,73 @@ function remove(item: SessionVo) {
   })
 }
 
+function toggleManage() {
+  manageMode.value = !manageMode.value
+  selectedIds.value = []
+}
+
+function toggleOne(id: number) {
+  selectedIds.value = selectedIds.value.includes(id)
+    ? selectedIds.value.filter((value) => value !== id)
+    : [...selectedIds.value, id]
+}
+
+function toggleSelectAll() {
+  selectedIds.value = allSelected.value ? [] : sessions.value.map((item) => item.id)
+}
+
+function onRowTap(item: SessionVo) {
+  if (manageMode.value) toggleOne(item.id)
+  else openEdit(item)
+}
+
+const rangeLabel = computed(() => ranges.find((item) => item.key === range.value)?.label || '全部')
+
+function batchRemove() {
+  if (!selectedIds.value.length) return
+  const count = selectedIds.value.length
+  uni.showModal({
+    title: '批量删除',
+    content: `确定删除选中的 ${count} 条专注记录？删除后统计会同步减少。`,
+    confirmText: '删除',
+    success: async (res) => {
+      if (!res.confirm) return
+      try {
+        const removed = await batchDeleteSessions(selectedIds.value)
+        uni.showToast({ title: `已删除 ${removed} 条`, icon: 'none' })
+        manageMode.value = false
+        selectedIds.value = []
+        await load()
+      } catch (e) {
+        uni.showToast({ title: e instanceof Error ? e.message : '删除失败', icon: 'none' })
+      }
+    },
+  })
+}
+
+function clearAll() {
+  if (!sessions.value.length) return
+  const count = sessions.value.length
+  uni.showModal({
+    title: '清空记录',
+    content: `将清空「${rangeLabel.value}」范围内的 ${count} 条专注记录，且无法恢复。`,
+    confirmText: '清空',
+    confirmColor: '#e05c5c',
+    success: async (res) => {
+      if (!res.confirm) return
+      try {
+        const removed = await clearSessions(rangeParams())
+        uni.showToast({ title: `已清空 ${removed} 条`, icon: 'none' })
+        manageMode.value = false
+        selectedIds.value = []
+        await load()
+      } catch (e) {
+        uni.showToast({ title: e instanceof Error ? e.message : '清空失败', icon: 'none' })
+      }
+    },
+  })
+}
+
 onShow(() => {
   load()
 })
@@ -194,6 +290,17 @@ onShow(() => {
   color: #9aa0a6;
 }
 
+.head-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.head-manage {
+  font-size: 12.5px;
+  color: #5f6368;
+}
+
 .add-btn {
   padding: 7px 13px;
   border-radius: 16px;
@@ -201,6 +308,75 @@ onShow(() => {
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 600;
+}
+
+.manage-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #eef2ff;
+}
+
+.manage-all {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #4772fa;
+}
+
+.manage-count {
+  font-size: 11.5px;
+  color: #5f6368;
+}
+
+.manage-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.manage-btn {
+  font-size: 12px;
+  color: #5f6368;
+}
+
+.manage-btn.danger {
+  color: #e05c5c;
+}
+
+.manage-btn.disabled {
+  color: #b0b4ba;
+}
+
+.checkbox {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  border-radius: 50%;
+  border: 1.5px solid #d5d9df;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+}
+
+.checkbox.checked {
+  border-color: #4772fa;
+  background: #4772fa;
+}
+
+.checkbox-mark {
+  font-size: 11px;
+  line-height: 1;
+  color: #ffffff;
+}
+
+.row.selected {
+  background: #f5f8ff;
+  box-shadow: inset 0 0 0 1px #dbe5ff;
 }
 
 .range-row {

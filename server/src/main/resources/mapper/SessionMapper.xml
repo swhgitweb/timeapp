@@ -45,6 +45,17 @@
     UPDATE focus_session SET deleted_at = UTC_TIMESTAMP(6), version = version + 1
     WHERE user_id = #{userId} AND id = #{id} AND deleted_at IS NULL
   </update>
+  <update id="softDeleteBatch">
+    UPDATE focus_session SET deleted_at = UTC_TIMESTAMP(6), version = version + 1
+    WHERE user_id = #{userId} AND deleted_at IS NULL AND id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+  </update>
+  <update id="softDeleteRange">
+    UPDATE focus_session SET deleted_at = UTC_TIMESTAMP(6), version = version + 1
+    WHERE user_id = #{userId} AND deleted_at IS NULL
+    <if test="from != null">AND session_date &gt;= #{from}</if>
+    <if test="to != null">AND session_date &lt;= #{to}</if>
+  </update>
   <select id="summary" resultType="com.focus.vo.SummaryVO">
     SELECT COALESCE(SUM(duration_sec), 0) AS totalSec,
       COALESCE(SUM(CASE WHEN mode = 'countdown' AND status = 'completed' THEN 1 ELSE 0 END), 0) AS pomodoroCount,

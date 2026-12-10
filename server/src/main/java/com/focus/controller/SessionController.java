@@ -1,6 +1,8 @@
 package com.focus.controller;
 
 import com.focus.common.CommonResult;
+import com.focus.dto.SessionBatchDeleteReq;
+import com.focus.dto.SessionClearReq;
 import com.focus.dto.SessionCreateReq;
 import com.focus.dto.SessionUpdateReq;
 import com.focus.service.SessionService;
@@ -61,6 +63,20 @@ public class SessionController {
     @GetMapping("/task-titles")
     public CommonResult<List<String>> taskTitles(@RequestParam(required = false) Integer limit) {
         return CommonResult.ok(sessionService.taskTitles(limit));
+    }
+
+    /** 批量删除记录（软删除） */
+    @PostMapping("/batch-delete")
+    public CommonResult<Integer> batchDelete(@Valid @RequestBody SessionBatchDeleteReq req) {
+        return CommonResult.ok(sessionService.deleteBatch(req.getIds()));
+    }
+
+    /** 清空记录；from / to 都为空时清空全部 */
+    @PostMapping("/clear")
+    public CommonResult<Integer> clear(@RequestBody(required = false) SessionClearReq req) {
+        return CommonResult.ok(sessionService.clear(
+                req == null ? null : req.getFrom(),
+                req == null ? null : req.getTo()));
     }
 
     /** 删除记录（软删除） */

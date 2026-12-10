@@ -31,6 +31,24 @@ export function deleteSession(id: number): Promise<void> {
   return request<void>({ url: `/sessions/${id}`, method: 'DELETE' })
 }
 
+/** 批量删除记录，返回实际删除条数 */
+export function batchDeleteSessions(ids: number[]): Promise<number> {
+  return request<number>({
+    url: '/sessions/batch-delete',
+    method: 'POST',
+    data: { ids } as unknown as Record<string, unknown>,
+  })
+}
+
+/** 清空记录；不传 from/to 时清空全部，返回实际删除条数 */
+export function clearSessions(params: { from?: string; to?: string } = {}): Promise<number> {
+  return request<number>({
+    url: '/sessions/clear',
+    method: 'POST',
+    data: params as unknown as Record<string, unknown>,
+  })
+}
+
 export function getSummary(from?: string, to?: string): Promise<SummaryVo> {
   return request<SummaryVo>({ url: '/stats/summary', data: { from, to } })
 }

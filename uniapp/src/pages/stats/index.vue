@@ -47,11 +47,21 @@
           >
             <text>{{ item.label }}</text>
           </view>
-          <view class="period-nav">
+          <view v-if="detailPeriod !== 'custom'" class="period-nav">
             <text class="nav-btn" @tap="shiftDetail(-1)">‹</text>
             <text class="nav-label">{{ detailLabel }}</text>
             <text :class="['nav-btn', detailCurrent ? 'disabled' : '']" @tap="shiftDetail(1)">›</text>
           </view>
+        </view>
+        <view v-if="detailPeriod === 'custom'" class="custom-range">
+          <picker mode="date" :value="customFrom" :end="customTo" @change="onCustomFromChange">
+            <view class="custom-date">{{ customFrom }}</view>
+          </picker>
+          <text class="custom-sep">至</text>
+          <picker mode="date" :value="customTo" :start="customFrom" @change="onCustomToChange">
+            <view class="custom-date">{{ customTo }}</view>
+          </picker>
+          <text class="custom-hint">最多 366 天</text>
         </view>
 
         <view class="detail-content">
@@ -86,6 +96,20 @@
             <text class="dist-hint">点击图例可高亮对应扇区</text>
           </view>
           <text v-else class="empty">{{ detailLoading ? '加载中…' : '当前周期没有专注记录' }}</text>
+          <view v-if="activeDistKey" class="cat-records">
+            <view class="cat-head">
+              <text class="cat-title">{{ activeItem?.name || '所选分类' }} · {{ activeRecords.length }} 条</text>
+              <text class="cat-hint">点击记录可编辑</text>
+            </view>
+            <view v-for="item in activeRecords" :key="item.id" class="cat-row" @tap="openRecord(item)">
+              <view class="cat-main">
+                <text class="cat-time">{{ fmtDateTime(item.startedAt) }} · {{ fmtMin(item.durationSec / 60) }}</text>
+                <text class="cat-name">{{ item.taskTitle || '未关联任务' }}</text>
+              </view>
+              <text class="cat-edit">编辑</text>
+            </view>
+            <text v-if="!activeRecords.length" class="empty">该分类暂无记录</text>
+          </view>
         </view>
       </view>
 
@@ -272,12 +296,20 @@
         </view>
       </view>
     </template>
+
+    <SessionEditor
+      :open="editorOpen"
+      :session="editingSession"
+      @close="closeEditor"
+      @saved="onSessionSaved"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
+import SessionEditor from '../../components/SessionEditor.vue'
 import { listLists, listTasks } from '../../api/basic'
 import { getDaily, getSummary, listSessions } from '../../api/session'
 import type { DailyVo, FocusTask, SessionVo, SummaryVo, TaskList } from '../../api/types'
@@ -285,6 +317,7 @@ import {
   addDays,
   dateStr,
   dayLabel,
+  fmtDateTime,
   fmtMin,
   fmtTime,
   isCurrentPeriod,
@@ -369,24 +402,51 @@ async function loadMeta() {
 // ---------- 专注详情 ----------
 
 const groupLabels = ['按清单', '按任务']
-const periods: { key: Period; label: string }[] = [
+type DetailPeriod = Period | 'custom'
+const periods: { key: DetailPeriod; label: string }[] = [
   { key: 'day', label: '日' },
   { key: 'week', label: '周' },
   { key: 'month', label: '月' },
+  { key: 'custom', label: '自定义' },
 ]
 
 const groupMode = ref<'list' | 'task'>('list')
-const detailPeriod = ref<Period>('week')
+const detailPeriod = ref<DetailPeriod>('week')
 const detailAnchor = ref(new Date())
 const detailRecords = ref<SessionVo[]>([])
 const detailLoading = ref(false)
+const customFrom = ref(dateStr(addDays(new Date(), -6)))
+const customTo = ref(dateStr())
 
-const detailCurrent = computed(() => isCurrentPeriod(detailAnchor.value, detailPeriod.value))
-const detailLabel = computed(() => periodLabel(detailAnchor.value, detailPeriod.value))
+const detailCurrent = computed(
+  () => detailPeriod.value !== 'custom' && isCurrentPeriod(detailAnchor.value, detailPeriod.value),
+)
+const detailLabel = computed(() => {
+  if (detailPeriod.value === 'custom') {
+    return `${shortDate(customFrom.value)} - ${shortDate(customTo.value)}`
+  }
+  return periodLabel(detailAnchor.value, detailPeriod.value)
+})
+
+function shortDate(key: string): string {
+  const date = parseDate(key)
+  if (Number.isNaN(date.getTime())) return key
+  return `${date.getMonth() + 1}/${date.getDate()}`
+}
 
 async function loadDetail() {
-  const from = dateStr(periodStart(detailAnchor.value, detailPeriod.value))
-  const to = dateStr(lastDayOfPeriod(detailAnchor.value, detailPeriod.value))
+  const period = detailPeriod.value
+  let from: string
+  let to: string
+  if (period === 'custom') {
+    const start = customFrom.value <= customTo.value ? customFrom.value : customTo.value
+    const end = customFrom.value <= customTo.value ? customTo.value : customFrom.value
+    from = start
+    to = end
+  } else {
+    from = dateStr(periodStart(detailAnchor.value, period))
+    to = dateStr(lastDayOfPeriod(detailAnchor.value, period))
+  }
   detailLoading.value = true
   try {
     detailRecords.value = await listSessions({ from, to, limit: 500 })
@@ -407,12 +467,19 @@ interface DistItem {
   percent: number
 }
 
+function distKeyOf(record: SessionVo): string {
+  const list = listOf(record)
+  return groupMode.value === 'list'
+    ? (list ? `list-${list.id}` : 'unlinked')
+    : `task-${record.taskTitle || '未关联任务'}`
+}
+
 const detailItems = computed<DistItem[]>(() => {
   const groups = new Map<string, { key: string; name: string; color: string; sec: number; count: number }>()
   for (const record of detailRecords.value) {
     const list = listOf(record)
     const byList = groupMode.value === 'list'
-    const key = byList ? (list ? `list-${list.id}` : 'unlinked') : `task-${record.taskTitle || '未关联任务'}`
+    const key = distKeyOf(record)
     const name = byList ? (list?.name || '未关联任务') : (record.taskTitle || '未关联任务')
     const color = byList ? (list?.color || FALLBACK_COLOR) : sessionColor(record)
     const item = groups.get(key) ?? { key, name, color, sec: 0, count: 0 }
@@ -476,6 +543,35 @@ const displayItems = computed<DistItem[]>(() => {
 
 const activeItem = computed(() => displayItems.value.find((item) => item.key === activeDistKey.value) || null)
 
+const activeRecords = computed(() => {
+  if (!activeDistKey.value) return []
+  if (activeDistKey.value === 'other') {
+    const headKeys = new Set(
+      displayItems.value.filter((item) => item.key !== 'other').map((item) => item.key),
+    )
+    return detailRecords.value.filter((record) => !headKeys.has(distKeyOf(record)))
+  }
+  return detailRecords.value.filter((record) => distKeyOf(record) === activeDistKey.value)
+})
+
+const editorOpen = ref(false)
+const editingSession = ref<SessionVo | null>(null)
+
+function openRecord(record: SessionVo) {
+  editingSession.value = record
+  editorOpen.value = true
+}
+
+function closeEditor() {
+  editorOpen.value = false
+  editingSession.value = null
+}
+
+async function onSessionSaved() {
+  closeEditor()
+  await loadAll()
+}
+
 watch(detailItems, () => {
   activeDistKey.value = ''
 })
@@ -514,19 +610,31 @@ function onGroupModeChange(e: { detail: { value: number | string } }) {
   groupMode.value = Number(e.detail.value) === 1 ? 'task' : 'list'
 }
 
-function setDetailPeriod(period: Period) {
+function setDetailPeriod(period: DetailPeriod) {
   if (detailPeriod.value === period) return
   detailPeriod.value = period
   loadDetail()
 }
 
+function onCustomFromChange(e: { detail: { value: string } }) {
+  customFrom.value = e.detail.value
+  loadDetail()
+}
+
+function onCustomToChange(e: { detail: { value: string } }) {
+  customTo.value = e.detail.value
+  loadDetail()
+}
+
 function shiftDetail(step: number) {
+  const period = detailPeriod.value
+  if (period === 'custom') return
   if (step > 0 && detailCurrent.value) return
-  if (detailPeriod.value === 'month') {
+  if (period === 'month') {
     const d = detailAnchor.value
     detailAnchor.value = new Date(d.getFullYear(), d.getMonth() + step, 1)
   } else {
-    detailAnchor.value = addDays(detailAnchor.value, step * (detailPeriod.value === 'week' ? 7 : 1))
+    detailAnchor.value = addDays(detailAnchor.value, step * (period === 'week' ? 7 : 1))
   }
   loadDetail()
 }
@@ -982,6 +1090,33 @@ onShow(() => {
   background: #ffffff;
 }
 
+.custom-range {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.custom-date {
+  padding: 5px 10px;
+  border: 1px solid #ebedf0;
+  border-radius: 8px;
+  background: #ffffff;
+  font-size: 11.5px;
+  color: #5f6368;
+}
+
+.custom-sep {
+  font-size: 11px;
+  color: #9aa0a6;
+}
+
+.custom-hint {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #b0b4ba;
+}
+
 /* 详情 */
 .detail-content {
   display: flex;
@@ -1121,6 +1256,75 @@ onShow(() => {
   font-size: 9.5px;
   color: #b0b4ba;
   text-align: center;
+}
+
+/* 分类原始记录 */
+.cat-records {
+  width: 100%;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed #ebedf0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.cat-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #202124;
+}
+
+.cat-hint {
+  font-size: 9.5px;
+  color: #b0b4ba;
+}
+
+.cat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px;
+  border-radius: 8px;
+}
+
+.cat-row:active {
+  background: #f6f8ff;
+}
+
+.cat-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cat-time {
+  font-size: 10.5px;
+  color: #9aa0a6;
+}
+
+.cat-name {
+  font-size: 12px;
+  color: #202124;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cat-edit {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #4772fa;
 }
 
 /* 记录 */

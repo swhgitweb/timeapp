@@ -24,6 +24,10 @@ public interface SessionService {
 
     void delete(Long id);
 
+    int deleteBatch(List<Long> ids);
+
+    int clear(LocalDate from, LocalDate to);
+
     SummaryVO summary(LocalDate from, LocalDate to);
 
     List<DailyVO> daily(LocalDate from, LocalDate to);

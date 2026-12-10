@@ -136,6 +136,21 @@ public class SessionServiceImpl implements SessionService {
     }
 
     @Override
+    public int deleteBatch(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) return 0;
+        return sessionMapper.softDeleteBatch(AuthContext.userId(), ids);
+    }
+
+    @Override
+    public int clear(LocalDate from, LocalDate to) {
+        Long userId = AuthContext.userId();
+        if (from == null && to == null) return sessionMapper.softDeleteRange(userId, null, null);
+        LocalDate today = LocalDate.now(authService.zoneOf(userId));
+        LocalDate[] range = range(from == null ? today : from, to == null ? today : to);
+        return sessionMapper.softDeleteRange(userId, range[0], range[1]);
+    }
+
+    @Override
     public SummaryVO summary(LocalDate from, LocalDate to) {
         LocalDate today = LocalDate.now(authService.zoneOf(AuthContext.userId()));
         // 两个参数都不传表示统计全部数据

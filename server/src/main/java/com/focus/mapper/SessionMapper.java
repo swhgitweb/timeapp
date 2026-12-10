@@ -21,6 +21,8 @@ public interface SessionMapper {
     List<String> selectTaskTitles(@Param("userId") Long userId, @Param("limit") int limit);
     int update(FocusSession session);
     int softDelete(@Param("userId") Long userId, @Param("id") Long id);
+    int softDeleteBatch(@Param("userId") Long userId, @Param("ids") List<Long> ids);
+    int softDeleteRange(@Param("userId") Long userId, @Param("from") LocalDate from, @Param("to") LocalDate to);
     SummaryVO summary(@Param("userId") Long userId, @Param("from") LocalDate from, @Param("to") LocalDate to);
     List<DailyVO> daily(@Param("userId") Long userId, @Param("from") LocalDate from, @Param("to") LocalDate to);
     List<DailyVO> monthly(@Param("userId") Long userId, @Param("year") int year);
