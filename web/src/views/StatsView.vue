@@ -314,6 +314,24 @@ async function loadTrend() {
   trendDaily.value = await getDaily(start.format('YYYY-MM-DD'), lastDay(start, end).format('YYYY-MM-DD'))
 }
 
+function smoothPath(points: { x: number; y: number }[]): string {
+  if (!points.length) return ''
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`
+  let d = `M ${points[0].x} ${points[0].y}`
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const p0 = points[index - 1] || points[index]
+    const p1 = points[index]
+    const p2 = points[index + 1]
+    const p3 = points[index + 2] || p2
+    const cp1x = p1.x + (p2.x - p0.x) / 6
+    const cp1y = p1.y + (p2.y - p0.y) / 6
+    const cp2x = p2.x - (p3.x - p1.x) / 6
+    const cp2y = p2.y - (p3.y - p1.y) / 6
+    d += ` C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`
+  }
+  return d
+}
+
 const trend = computed(() => {
   const width = 620
   const height = 230
@@ -332,9 +350,9 @@ const trend = computed(() => {
     left + (days.length === 1 ? innerW / 2 : (index / (days.length - 1)) * innerW)
   const y = (value: number) => top + (1 - value / max) * innerH
   const points = days.map((day, index) => ({ ...day, x: x(index), y: y(day.minutes) }))
-  const polyline = points.map((point) => `${point.x},${point.y}`).join(' ')
+  const line = smoothPath(points)
   const area = points.length
-    ? `M ${points[0].x} ${top + innerH} L ${points.map((point) => `${point.x} ${point.y}`).join(' L ')} L ${points[points.length - 1].x} ${top + innerH} Z`
+    ? `${line} L ${points[points.length - 1].x} ${top + innerH} L ${points[0].x} ${top + innerH} Z`
     : ''
   const grids = Array.from({ length: 5 }, (_, index) => {
     const value = (max / 4) * index
@@ -351,12 +369,37 @@ const trend = computed(() => {
   }))
   const total = days.reduce((sum, day) => sum + day.minutes, 0)
   const average = days.length ? Math.round(total / days.length) : 0
-  return { width, height, top, bottom, left, innerH, points, polyline, area, grids, labels, average, hasData: total > 0 }
+  return { width, height, top, bottom, left, innerH, points, line, area, grids, labels, average, hasData: total > 0 }
 })
 
 const trendHover = ref<{ x: number; y: number; text: string } | null>(null)
+const trendPointerX = ref<number | null>(null)
 const bestHover = ref<{ x: number; y: number; text: string } | null>(null)
 const hoverTip = ref<{ x: number; y: number; text: string } | null>(null)
+
+function onTrendMove(event: MouseEvent) {
+  const svg = event.currentTarget as SVGSVGElement
+  const matrix = svg.getScreenCTM()
+  if (!matrix || !trend.value.points.length) return
+  const point = svg.createSVGPoint()
+  point.x = event.clientX
+  point.y = event.clientY
+  const local = point.matrixTransform(matrix.inverse())
+  const nearest = trend.value.points.reduce((best, item) =>
+    Math.abs(item.x - local.x) < Math.abs(best.x - local.x) ? item : best,
+  )
+  trendPointerX.value = nearest.x
+  trendHover.value = {
+    x: nearest.x,
+    y: nearest.y,
+    text: `${nearest.key} · ${fmtMin(nearest.minutes)}`,
+  }
+}
+
+function onTrendLeave() {
+  trendPointerX.value = null
+  trendHover.value = null
+}
 
 function showHoverTip(event: MouseEvent, text: string) {
   if (!text) return
@@ -740,6 +783,8 @@ watch(heatYear, () => void run(loadHeat))
               :viewBox="`0 0 ${trend.width} ${trend.height}`"
               role="img"
               :aria-label="`专注趋势，每日平均 ${fmtMin(trend.average)}`"
+              @mousemove="onTrendMove"
+              @mouseleave="onTrendLeave"
             >
               <defs>
                 <linearGradient id="trend-area-gradient" x1="0" y1="0" x2="0" y2="1">
@@ -747,22 +792,25 @@ watch(heatYear, () => void run(loadHeat))
                   <stop offset="100%" stop-color="#4772FA" stop-opacity="0" />
                 </linearGradient>
               </defs>
+              <rect class="chart-hit-area" x="0" y="0" :width="trend.width" :height="trend.height" />
               <g v-for="grid in trend.grids" :key="grid.value">
                 <line class="chart-grid-line" :x1="trend.left" :x2="trend.width - 12" :y1="grid.y" :y2="grid.y" />
                 <text class="chart-axis-label" :x="trend.left - 8" :y="grid.y + 3" text-anchor="end">{{ grid.label }}</text>
               </g>
+              <line
+                v-if="trendPointerX !== null"
+                class="chart-pointer"
+                :x1="trendPointerX"
+                :x2="trendPointerX"
+                :y1="trend.top"
+                :y2="trend.top + trend.innerH"
+              />
               <path v-if="trend.area" class="trend-area" :d="trend.area" />
-              <polyline v-if="trend.points.length" class="trend-line" :points="trend.polyline" />
+              <path v-if="trend.line" class="trend-line" :d="trend.line" />
               <g v-for="point in trend.points" :key="point.key">
-                <circle
-                  class="trend-point"
-                  :cx="point.x"
-                  :cy="point.y"
-                  r="3.5"
-                  @mouseenter="trendHover = { x: point.x, y: point.y, text: `${point.key} · ${fmtMin(point.minutes)}` }"
-                  @mouseleave="trendHover = null"
-                />
+                <circle class="trend-point" :cx="point.x" :cy="point.y" r="3.5" />
               </g>
+              <circle v-if="trendHover" class="trend-focus-point" :cx="trendHover.x" :cy="trendHover.y" r="5" />
               <text
                 v-for="(label, index) in trend.labels"
                 :key="`label-${index}`"
@@ -1355,6 +1403,28 @@ watch(heatYear, () => void run(loadHeat))
   height: auto;
   min-height: 210px;
   overflow: visible;
+}
+
+.line-chart {
+  cursor: crosshair;
+}
+
+.chart-hit-area {
+  fill: transparent;
+}
+
+.chart-pointer {
+  stroke: #c7ccd4;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+
+.trend-focus-point {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 2;
+  pointer-events: none;
 }
 
 .chart-grid-line {
