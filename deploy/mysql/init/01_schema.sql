@@ -184,3 +184,17 @@ CREATE TABLE IF NOT EXISTS focus_session (
 INSERT INTO schema_meta (meta_key, meta_value)
 VALUES ('focus_utc_migrated', IF(@focus_session_existed = 0, 'fresh-schema', 'pending'))
 ON DUPLICATE KEY UPDATE meta_value = meta_value;
+
+-- 客户端登录令牌（uni-app / 原生 App）；Web 端继续使用 HttpSession
+CREATE TABLE IF NOT EXISTS auth_token (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id BIGINT UNSIGNED NOT NULL,
+  token CHAR(64) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  last_used_at DATETIME(6) NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_token (token),
+  KEY idx_token_user (user_id),
+  CONSTRAINT fk_token_user FOREIGN KEY (user_id) REFERENCES app_user (id) ON DELETE CASCADE
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
