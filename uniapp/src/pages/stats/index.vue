@@ -66,10 +66,30 @@
 
         <view class="detail-content">
           <view class="donut-wrap">
-            <view class="donut" :style="donutStyle">
+            <view class="donut">
+              <svg class="donut-svg" viewBox="0 0 200 200" aria-hidden="true">
+                <circle
+                  v-if="!donutSegments.length"
+                  cx="100"
+                  cy="100"
+                  :r="(DONUT_OUTER + DONUT_INNER) / 2"
+                  fill="none"
+                  stroke="#edf0f5"
+                  :stroke-width="DONUT_OUTER - DONUT_INNER"
+                />
+                <path
+                  v-for="segment in donutSegments"
+                  :key="segment.key"
+                  :d="segment.d"
+                  :fill="segment.color"
+                  :stroke="segment.color"
+                  :stroke-width="DONUT_STROKE"
+                  stroke-linejoin="round"
+                />
+              </svg>
               <view class="donut-hole">
                 <text class="donut-value">{{ activeItem ? fmtMin(activeItem.minutes) : fmtMin(detailTotal) }}</text>
-                <text class="donut-label">{{ activeItem ? `${activeItem.percent}%` : '专注时长' }}</text>
+                <text class="donut-label">{{ activeItem ? `${fmtPercent(activeItem.percent)}%` : '专注时长' }}</text>
                 <text v-if="activeItem" class="donut-name">{{ activeItem.name }}</text>
               </view>
             </view>
@@ -84,13 +104,12 @@
             >
               <view class="dist-head">
                 <view class="dist-name">
-                  <view class="dot" :style="{ background: item.color }"></view>
                   <text class="dist-text">{{ item.name }}</text>
                 </view>
-                <text class="dist-value">{{ item.count }} 次 · {{ fmtMin(item.minutes) }} · {{ item.percent }}%</text>
+                <text class="dist-value">{{ fmtMin(item.minutes) }} · {{ fmtPercent(item.percent) }}%</text>
               </view>
               <view class="dist-track">
-                <view class="dist-fill" :style="{ width: item.percent + '%', background: item.color }"></view>
+                <view class="dist-fill" :style="{ width: item.barPercent + '%', background: item.color }"></view>
               </view>
             </view>
             <text class="dist-hint">点击图例可高亮对应扇区</text>
@@ -331,6 +350,12 @@ import {
 
 const FALLBACK_COLOR = '#a5adba'
 const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六']
+const CHART_PALETTE = ['#4A8DF7', '#2BC7A0', '#F6C945', '#F26D7D', '#9B8AFB', '#4FC3F7']
+const DONUT_OUTER = 92
+const DONUT_INNER = 74
+const DONUT_STROKE = 5
+const DONUT_GAP_DEG = 4.8
+const DONUT_MIN_SWEEP = 1.2
 
 const loading = ref(true)
 const lists = ref<TaskList[]>([])
@@ -348,6 +373,11 @@ function listOf(record: SessionVo): TaskList | undefined {
 
 function sessionColor(record: SessionVo): string {
   return listOf(record)?.color || FALLBACK_COLOR
+}
+
+function fmtPercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  return value.toFixed(2).replace(/\.?0+$/, '')
 }
 
 // ---------- 概览 ----------
@@ -457,14 +487,18 @@ async function loadDetail() {
   }
 }
 
-interface DistItem {
+interface DistBase {
   key: string
   name: string
   color: string
   sec: number
-  minutes: number
   count: number
+}
+
+interface DistItem extends DistBase {
+  minutes: number
   percent: number
+  barPercent: number
 }
 
 function distKeyOf(record: SessionVo): string {
@@ -487,56 +521,50 @@ const detailItems = computed<DistItem[]>(() => {
     item.count += 1
     groups.set(key, item)
   }
-  const totalSec = [...groups.values()].reduce((sum, item) => sum + item.sec, 0)
-  return [...groups.values()]
-    .sort((a, b) => b.sec - a.sec)
-    .map((item) => ({
+  const sorted = [...groups.values()].sort((a, b) => b.sec - a.sec)
+  return decorateItems(
+    sorted.map((item, index) => ({
       ...item,
-      minutes: Math.round(item.sec / 60),
-      percent: totalSec ? Math.round((item.sec / totalSec) * 100) : 0,
-    }))
+      color: groupMode.value === 'task' ? CHART_PALETTE[index % CHART_PALETTE.length] : item.color,
+    })),
+  )
 })
 
-const detailTotal = computed(() => detailItems.value.reduce((sum, item) => sum + item.minutes, 0))
+const detailTotal = computed(() =>
+  Math.round(detailItems.value.reduce((sum, item) => sum + item.sec, 0) / 60),
+)
 
 const MAX_SLICES = 5
 const OTHER_COLOR = '#c4c8ce'
 const activeDistKey = ref('')
 
-/** 按最大余数法分配百分比，保证图例合计为 100% */
-function withPercent(items: DistItem[]): DistItem[] {
+/** 统一计算分钟、占总时长百分比和相对最大项的条形宽度 */
+function decorateItems(items: DistBase[]): DistItem[] {
   const total = items.reduce((sum, item) => sum + item.sec, 0)
-  if (!total) return items.map((item) => ({ ...item, percent: 0 }))
-  const raw = items.map((item) => (item.sec / total) * 100)
-  const floors = raw.map((value) => Math.floor(value))
-  let rest = 100 - floors.reduce((sum, value) => sum + value, 0)
-  const order = raw
-    .map((value, index) => ({ index, fraction: value - floors[index] }))
-    .sort((a, b) => b.fraction - a.fraction)
-  for (let i = 0; i < order.length && rest > 0; i += 1) {
-    floors[order[i].index] += 1
-    rest -= 1
-  }
-  return items.map((item, index) => ({ ...item, percent: floors[index] }))
+  const max = Math.max(0, ...items.map((item) => item.sec))
+  return items.map((item) => ({
+    ...item,
+    minutes: Math.round(item.sec / 60),
+    percent: total ? (item.sec / total) * 100 : 0,
+    barPercent: max ? (item.sec / max) * 100 : 0,
+  }))
 }
 
 /** 饼图最多展示 5 个分类，其余合并为「其他」，避免扇区与图例过碎 */
 const displayItems = computed<DistItem[]>(() => {
   const items = detailItems.value
-  if (items.length <= MAX_SLICES + 1) return withPercent(items)
+  if (items.length <= MAX_SLICES + 1) return items
   const head = items.slice(0, MAX_SLICES)
   const rest = items.slice(MAX_SLICES)
   const sec = rest.reduce((sum, item) => sum + item.sec, 0)
-  return withPercent([
+  return decorateItems([
     ...head,
     {
       key: 'other',
       name: `其他 ${rest.length} 项`,
       color: OTHER_COLOR,
       sec,
-      minutes: Math.round(sec / 60),
       count: rest.reduce((sum, item) => sum + item.count, 0),
-      percent: 0,
     },
   ])
 })
@@ -590,20 +618,44 @@ function fadeColor(hex: string): string {
   return `#${toHex(mix(r))}${toHex(mix(g))}${toHex(mix(b))}`
 }
 
-const donutStyle = computed(() => {
+function polarPoint(radius: number, angle: number): { x: number; y: number } {
+  const rad = (angle * Math.PI) / 180
+  return { x: 100 + radius * Math.cos(rad), y: 100 + radius * Math.sin(rad) }
+}
+
+function describeArc(startAngle: number, sweep: number): string {
+  const outerRadius = DONUT_OUTER - DONUT_STROKE / 2
+  const innerRadius = DONUT_INNER + DONUT_STROKE / 2
+  const endAngle = startAngle + sweep
+  const largeArc = sweep > 180 ? 1 : 0
+  const outerStart = polarPoint(outerRadius, startAngle)
+  const outerEnd = polarPoint(outerRadius, endAngle)
+  const innerEnd = polarPoint(innerRadius, endAngle)
+  const innerStart = polarPoint(innerRadius, startAngle)
+  return [
+    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
+    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
+    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
+    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
+    'Z',
+  ].join(' ')
+}
+
+const donutSegments = computed(() => {
   const items = displayItems.value
   const total = items.reduce((sum, item) => sum + item.sec, 0)
-  if (!total) return { background: '#edf0f5' }
+  if (!total) return []
   let cursor = 0
-  const stops = items.map((item) => {
-    const start = cursor
-    cursor += (item.sec / total) * 100
+  return items.map((item) => {
+    const rawSweep = (item.sec / total) * 360
+    const sweep = Math.max(DONUT_MIN_SWEEP, rawSweep - DONUT_GAP_DEG)
+    const startAngle = -90 + cursor + Math.max(0, rawSweep - sweep) / 2
+    cursor += rawSweep
     const color = activeDistKey.value && activeDistKey.value !== item.key
       ? fadeColor(item.color)
       : item.color
-    return `${color} ${start}% ${cursor}%`
+    return { key: item.key, color, d: describeArc(startAngle, sweep) }
   })
-  return { background: `conic-gradient(${stops.join(',')})` }
 })
 
 function onGroupModeChange(e: { detail: { value: number | string } }) {
@@ -1133,25 +1185,29 @@ onShow(() => {
 }
 
 .donut {
+  position: relative;
   width: 164px;
   height: 164px;
-  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 6px 18px rgba(71, 114, 250, 0.12);
+}
+
+.donut-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .donut-hole {
-  width: 112px;
-  height: 112px;
-  border-radius: 50%;
-  background: #ffffff;
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 2px;
+  pointer-events: none;
 }
 
 .donut-value {
@@ -1239,15 +1295,15 @@ onShow(() => {
 }
 
 .dist-track {
-  height: 6px;
-  border-radius: 3px;
+  height: 8px;
+  border-radius: 999px;
   background: #f3f5f8;
   overflow: hidden;
 }
 
 .dist-fill {
   height: 100%;
-  border-radius: 3px;
+  border-radius: 999px;
   transition: width 0.25s ease;
 }
 

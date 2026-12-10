@@ -14,6 +14,12 @@ type Period = 'day' | 'week' | 'month'
 
 const WEEK_LABELS = ['日', '一', '二', '三', '四', '五', '六']
 const FALLBACK_COLOR = '#a5adba'
+const CHART_PALETTE = ['#4A8DF7', '#2BC7A0', '#F6C945', '#F26D7D', '#9B8AFB', '#4FC3F7']
+const DONUT_OUTER = 92
+const DONUT_INNER = 74
+const DONUT_STROKE = 5
+const DONUT_GAP_DEG = 4.8
+const DONUT_MIN_SWEEP = 1.2
 const today = dayjs().startOf('day')
 const todayKey = todayStr()
 
@@ -27,6 +33,12 @@ function fmtMin(minutes: number): string {
   const h = Math.floor(value / 60)
   const m = value % 60
   return h ? `${h}h${m ? `${m}m` : ''}` : `${m}m`
+}
+
+/** 百分比：最多两位小数，去掉末尾 0 */
+function fmtPercent(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  return value.toFixed(2).replace(/\.?0+$/, '')
 }
 
 function comparison(delta: number, unit = ''): { text: string; direction: 'up' | 'down' | 'flat' } {
@@ -172,6 +184,7 @@ interface DistItem {
   minutes: number
   count: number
   percent: number
+  barPercent: number
 }
 
 const detailItems = computed<DistItem[]>(() => {
@@ -187,28 +200,57 @@ const detailItems = computed<DistItem[]>(() => {
     item.count += 1
     groups.set(key, item)
   }
-  const totalSec = [...groups.values()].reduce((sum, item) => sum + item.sec, 0)
-  return [...groups.values()]
-    .sort((a, b) => b.sec - a.sec)
-    .map((item) => ({
-      ...item,
-      minutes: Math.round(item.sec / 60),
-      percent: totalSec ? Math.round((item.sec / totalSec) * 100) : 0,
-    }))
+  const sorted = [...groups.values()].sort((a, b) => b.sec - a.sec)
+  const totalSec = sorted.reduce((sum, item) => sum + item.sec, 0)
+  const maxSec = sorted.length ? sorted[0].sec : 0
+  return sorted.map((item, index) => ({
+    ...item,
+    color: groupMode.value === 'task' ? CHART_PALETTE[index % CHART_PALETTE.length] : item.color,
+    minutes: Math.round(item.sec / 60),
+    percent: totalSec ? (item.sec / totalSec) * 100 : 0,
+    barPercent: maxSec ? (item.sec / maxSec) * 100 : 0,
+  }))
 })
 
-const detailTotal = computed(() => detailItems.value.reduce((sum, item) => sum + item.minutes, 0))
+const detailTotal = computed(() =>
+  Math.round(detailItems.value.reduce((sum, item) => sum + item.sec, 0) / 60),
+)
 
-const donutStyle = computed(() => {
-  const total = detailItems.value.reduce((sum, item) => sum + item.sec, 0)
-  if (!total) return { background: '#edf0f5' }
+function polarPoint(radius: number, angle: number): { x: number; y: number } {
+  const rad = (angle * Math.PI) / 180
+  return { x: 100 + radius * Math.cos(rad), y: 100 + radius * Math.sin(rad) }
+}
+
+function describeArc(startAngle: number, sweep: number): string {
+  const outerRadius = DONUT_OUTER - DONUT_STROKE / 2
+  const innerRadius = DONUT_INNER + DONUT_STROKE / 2
+  const endAngle = startAngle + sweep
+  const largeArc = sweep > 180 ? 1 : 0
+  const outerStart = polarPoint(outerRadius, startAngle)
+  const outerEnd = polarPoint(outerRadius, endAngle)
+  const innerEnd = polarPoint(innerRadius, endAngle)
+  const innerStart = polarPoint(innerRadius, startAngle)
+  return [
+    `M ${outerStart.x.toFixed(2)} ${outerStart.y.toFixed(2)}`,
+    `A ${outerRadius} ${outerRadius} 0 ${largeArc} 1 ${outerEnd.x.toFixed(2)} ${outerEnd.y.toFixed(2)}`,
+    `L ${innerEnd.x.toFixed(2)} ${innerEnd.y.toFixed(2)}`,
+    `A ${innerRadius} ${innerRadius} 0 ${largeArc} 0 ${innerStart.x.toFixed(2)} ${innerStart.y.toFixed(2)}`,
+    'Z',
+  ].join(' ')
+}
+
+const donutSegments = computed(() => {
+  const items = detailItems.value
+  const total = items.reduce((sum, item) => sum + item.sec, 0)
+  if (!total) return []
   let cursor = 0
-  const stops = detailItems.value.map((item) => {
-    const start = cursor
-    cursor += (item.sec / total) * 100
-    return `${item.color} ${start}% ${cursor}%`
+  return items.map((item) => {
+    const rawSweep = (item.sec / total) * 360
+    const sweep = Math.max(DONUT_MIN_SWEEP, rawSweep - DONUT_GAP_DEG)
+    const startAngle = -90 + cursor + Math.max(0, rawSweep - sweep) / 2
+    cursor += rawSweep
+    return { key: item.key, color: item.color, d: describeArc(startAngle, sweep) }
   })
-  return { background: `conic-gradient(${stops.join(',')})` }
 })
 
 // ---------- 专注记录 ----------
@@ -558,7 +600,27 @@ watch(heatYear, () => void run(loadHeat))
               </div>
             </div>
             <div class="detail-content">
-              <div class="donut" :style="donutStyle">
+              <div class="donut">
+                <svg class="donut-svg" viewBox="0 0 200 200" aria-hidden="true">
+                  <circle
+                    v-if="!donutSegments.length"
+                    cx="100"
+                    cy="100"
+                    :r="(DONUT_OUTER + DONUT_INNER) / 2"
+                    fill="none"
+                    stroke="#edf0f5"
+                    :stroke-width="DONUT_OUTER - DONUT_INNER"
+                  />
+                  <path
+                    v-for="segment in donutSegments"
+                    :key="segment.key"
+                    :d="segment.d"
+                    :fill="segment.color"
+                    :stroke="segment.color"
+                    :stroke-width="DONUT_STROKE"
+                    stroke-linejoin="round"
+                  />
+                </svg>
                 <div class="donut-hole">
                   <strong>{{ fmtMin(detailTotal) }}</strong>
                   <span>专注时长</span>
@@ -567,11 +629,11 @@ watch(heatYear, () => void run(loadHeat))
               <div v-if="detailItems.length" class="stats-distribution">
                 <div v-for="item in detailItems" :key="item.key" class="stats-dist-row">
                   <div class="stats-dist-head">
-                    <span class="stats-dist-name"><i :style="{ background: item.color }"></i>{{ item.name }}</span>
-                    <span>{{ fmtMin(item.minutes) }} · {{ item.percent }}%</span>
+                    <span class="stats-dist-name">{{ item.name }}</span>
+                    <span>{{ fmtMin(item.minutes) }} · {{ fmtPercent(item.percent) }}%</span>
                   </div>
                   <div class="dist-track">
-                    <div class="dist-fill" :style="{ width: `${item.percent}%`, background: item.color }"></div>
+                    <div class="dist-fill" :style="{ width: `${item.barPercent}%`, background: item.color }"></div>
                   </div>
                 </div>
               </div>
@@ -951,20 +1013,23 @@ watch(heatYear, () => void run(loadHeat))
   place-items: center;
   width: 180px;
   height: 180px;
-  border-radius: 50%;
+}
+
+.donut-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .donut-hole {
   position: absolute;
-  inset: 24px;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.65);
+  pointer-events: none;
 }
 
 .donut-hole strong {
@@ -1014,15 +1079,8 @@ watch(heatYear, () => void run(loadHeat))
   white-space: nowrap;
 }
 
-.stats-dist-name i {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 8px;
-  border-radius: 50%;
-}
-
 .dist-track {
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
   background: var(--bg-soft);
   overflow: hidden;
@@ -1430,7 +1488,7 @@ watch(heatYear, () => void run(loadHeat))
   }
 
   .donut-hole {
-    inset: 20px;
+    inset: 0;
   }
 
   .donut-hole strong {
