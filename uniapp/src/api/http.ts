@@ -53,12 +53,20 @@ export interface RequestOptions {
   url: string
   method?: Method
   data?: Record<string, unknown> | unknown
+  /** 查询参数，undefined / null / 空串会被忽略 */
+  params?: Record<string, string | number | boolean | undefined | null>
 }
 
 /** 发请求并解包 {code,message,data}；code!==0 抛 ApiError */
 export function request<T>(options: RequestOptions): Promise<T> {
   const base = getServerBase()
-  const url = `${base}/api${options.url}`
+  const query = options.params
+    ? Object.entries(options.params)
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+        .join('&')
+    : ''
+  const url = `${base}/api${options.url}${query ? `?${query}` : ''}`
   const token = getToken()
   const header: Record<string, string> = { 'Content-Type': 'application/json' }
   if (token) header['X-Token'] = token

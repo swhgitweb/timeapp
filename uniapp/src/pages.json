@@ -9,6 +9,10 @@
       "style": { "navigationBarTitleText": "记录" }
     },
     {
+      "path": "pages/calendar/index",
+      "style": { "navigationBarTitleText": "日历" }
+    },
+    {
       "path": "pages/stats/index",
       "style": { "navigationBarTitleText": "统计" }
     },
@@ -29,6 +33,7 @@
     "list": [
       { "pagePath": "pages/focus/index", "text": "专注" },
       { "pagePath": "pages/records/index", "text": "记录" },
+      { "pagePath": "pages/calendar/index", "text": "日历" },
       { "pagePath": "pages/stats/index", "text": "统计" },
       { "pagePath": "pages/mine/index", "text": "我的" }
     ]
