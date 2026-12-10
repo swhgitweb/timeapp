@@ -87,6 +87,19 @@ export interface TaskList {
   archived: boolean
 }
 
+export interface FocusPreset {
+  id: number
+  name: string
+  mode: SessionMode
+  plannedSec: number | null
+  taskId: number | null
+  habitId: number | null
+  noteTemplate: string
+  sortOrder: number
+}
+
+export type FocusPresetPayload = Omit<FocusPreset, 'id'>
+
 export interface SummaryVo {
   totalSec: number
   pomodoroCount: number

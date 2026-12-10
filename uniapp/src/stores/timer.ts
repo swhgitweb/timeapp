@@ -117,8 +117,28 @@ export const useTimerStore = defineStore('timer', () => {
     persist()
   }
 
+  /** 应用常用专注：模式、时长、关联与笔记模板一次性带入 */
+  function applyPreset(preset: {
+    mode: Mode
+    plannedSec: number | null
+    taskId: number | null
+    habitId: number | null
+    taskTitle: string
+    note: string
+  }) {
+    if (phase.value !== 'idle') return
+    mode.value = preset.mode
+    presetSec.value = Math.min(10800, Math.max(60, preset.plannedSec ?? 1500))
+    taskId.value = preset.taskId
+    habitId.value = preset.habitId
+    taskTitle.value = preset.taskTitle
+    note.value = preset.note
+    persist()
+  }
+
   function start() {
     if (phase.value !== 'idle' || saving.value) return
+    lastSaved.value = null
     clientId.value = uuid()
     startedAtMs.value = Date.now()
     pausedAtMs.value = null
@@ -329,6 +349,7 @@ export const useTimerStore = defineStore('timer', () => {
     setPreset,
     associateTask,
     associateHabit,
+    applyPreset,
     start,
     pause,
     resume,

@@ -1,6 +1,8 @@
 import { request } from './http'
 import type {
   DailyVo,
+  FocusPreset,
+  FocusPresetPayload,
   SessionCreateReq,
   SessionUpdateReq,
   SessionVo,
@@ -39,4 +41,26 @@ export function getDaily(from: string, to: string): Promise<DailyVo[]> {
 
 export function getByTask(from: string, to: string, limit = 20): Promise<TaskStatVo[]> {
   return request<TaskStatVo[]>({ url: '/stats/by-task', data: { from, to, limit } })
+}
+
+// ---------- 常用专注 ----------
+
+export function listPresets(): Promise<FocusPreset[]> {
+  return request<FocusPreset[]>({ url: '/presets' })
+}
+
+export function createPreset(payload: FocusPresetPayload): Promise<FocusPreset> {
+  return request<FocusPreset>({ url: '/presets', method: 'POST', data: payload as unknown as Record<string, unknown> })
+}
+
+export function updatePreset(id: number, payload: FocusPresetPayload): Promise<FocusPreset> {
+  return request<FocusPreset>({
+    url: `/presets/${id}`,
+    method: 'PUT',
+    data: payload as unknown as Record<string, unknown>,
+  })
+}
+
+export function deletePreset(id: number): Promise<void> {
+  return request<void>({ url: `/presets/${id}`, method: 'DELETE' })
 }

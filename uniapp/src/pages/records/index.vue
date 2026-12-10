@@ -1,5 +1,13 @@
 <template>
   <view class="page">
+    <view class="head">
+      <view class="head-left">
+        <text class="head-title">专注记录</text>
+        <text class="head-sub">{{ countText }} · 回顾每一次专注</text>
+      </view>
+      <text class="add-btn" @tap="openCreate">+ 补记</text>
+    </view>
+
     <view class="range-row">
       <view
         v-for="item in ranges"
@@ -12,57 +20,50 @@
     </view>
 
     <view v-if="loading" class="empty">加载中…</view>
-    <view v-else-if="!groups.length" class="empty">暂无专注记录</view>
+    <view v-else-if="!groups.length" class="empty">暂无专注记录，去专注或补记一次吧</view>
 
     <view v-for="group in groups" :key="group.date" class="group">
       <view class="group-head">
-        <text class="group-date">{{ group.date }}</text>
+        <text class="group-date">{{ group.label }}</text>
         <text class="group-total">{{ fmtDuration(group.totalSec) }}</text>
       </view>
       <view v-for="item in group.items" :key="item.id" class="row" @tap="openEdit(item)">
         <view class="row-main">
-          <text class="row-title">{{ item.taskTitle || '未命名专注' }}</text>
-          <text class="row-sub">{{ fmtTime(item.startedAt) }} – {{ fmtTime(item.endedAt) }}</text>
-        </view>
-        <view class="row-right">
-          <text class="row-dur">{{ fmtDuration(item.durationSec) }}</text>
-          <text :class="['tag', item.status === 'completed' ? 'ok' : 'abort']">
-            {{ item.status === 'completed' ? '完成' : '中断' }}
-          </text>
+          <view class="row-line">
+            <text class="row-title">{{ item.taskTitle || '未命名专注' }}</text>
+            <text class="row-dur">{{ fmtDuration(item.durationSec) }}</text>
+          </view>
+          <view class="row-line">
+            <text class="row-sub">{{ fmtTime(item.startedAt) }} - {{ fmtTime(item.endedAt) }}</text>
+            <text :class="['tag', item.status === 'completed' ? 'ok' : 'abort']">
+              {{ item.status === 'completed' ? '完成' : '中断' }}
+            </text>
+          </view>
+          <text v-if="item.note" class="row-note">{{ item.note }}</text>
         </view>
         <text class="row-del" @tap.stop="remove(item)">删除</text>
       </view>
     </view>
 
-    <!-- 编辑弹层 -->
-    <view v-if="editing" class="mask" @tap="closeEdit">
-      <view class="sheet" @tap.stop>
-        <text class="sheet-title">编辑记录</text>
-        <view class="field">
-          <text class="label">任务名</text>
-          <input v-model="editTitle" class="input" maxlength="100" placeholder="任务名" />
-        </view>
-        <view class="field">
-          <text class="label">备注</text>
-          <textarea v-model="editNote" class="textarea" maxlength="2000" placeholder="备注" />
-        </view>
-        <view class="sheet-actions">
-          <view class="ghost" @tap="closeEdit"><text>取消</text></view>
-          <view class="primary" @tap="saveEdit"><text>{{ saving ? '保存中…' : '保存' }}</text></view>
-        </view>
-      </view>
-    </view>
+    <SessionEditor
+      :open="editorOpen"
+      :session="editingSession"
+      @close="closeEditor"
+      @saved="onSaved"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { deleteSession, listSessions, updateSession } from '../../api/session'
+import SessionEditor from '../../components/SessionEditor.vue'
+import { deleteSession, listSessions } from '../../api/session'
 import type { SessionVo } from '../../api/types'
-import { fmtDuration, fmtTime, monthRange, weekRange } from '../../utils/time'
+import { dateStr, dayLabel, fmtDuration, fmtTime, monthRange, weekRange } from '../../utils/time'
 
 const ranges = [
+  { key: 'today', label: '今天' },
   { key: 'week', label: '本周' },
   { key: 'month', label: '本月' },
   { key: 'all', label: '全部' },
@@ -73,11 +74,9 @@ type RangeKey = (typeof ranges)[number]['key']
 const range = ref<RangeKey>('week')
 const sessions = ref<SessionVo[]>([])
 const loading = ref(false)
-const saving = ref(false)
 
-const editing = ref<SessionVo | null>(null)
-const editTitle = ref('')
-const editNote = ref('')
+const editorOpen = ref(false)
+const editingSession = ref<SessionVo | null>(null)
 
 const groups = computed(() => {
   const map = new Map<string, SessionVo[]>()
@@ -88,17 +87,26 @@ const groups = computed(() => {
   }
   return Array.from(map.entries()).map(([date, items]) => ({
     date,
+    label: dayLabel(date),
     items,
     totalSec: items.reduce((sum, it) => sum + (it.durationSec || 0), 0),
   }))
 })
 
+const countText = computed(() => (loading.value ? '正在加载…' : `共 ${sessions.value.length} 条记录`))
+
 async function load() {
   loading.value = true
   try {
     let params: { from?: string; to?: string; limit?: number } = { limit: 200 }
-    if (range.value === 'week') params = { ...weekRange(), limit: 200 }
-    if (range.value === 'month') params = { ...monthRange(), limit: 200 }
+    if (range.value === 'today') {
+      const day = dateStr()
+      params = { from: day, to: day, limit: 200 }
+    } else if (range.value === 'week') {
+      params = { ...weekRange(), limit: 200 }
+    } else if (range.value === 'month') {
+      params = { ...monthRange(), limit: 200 }
+    }
     sessions.value = await listSessions(params)
   } catch (e) {
     uni.showToast({ title: e instanceof Error ? e.message : '加载失败', icon: 'none' })
@@ -113,46 +121,31 @@ function switchRange(key: RangeKey) {
   load()
 }
 
+function openCreate() {
+  editingSession.value = null
+  editorOpen.value = true
+}
+
 function openEdit(item: SessionVo) {
-  editing.value = item
-  editTitle.value = item.taskTitle || ''
-  editNote.value = item.note || ''
+  editingSession.value = item
+  editorOpen.value = true
 }
 
-function closeEdit() {
-  editing.value = null
+function closeEditor() {
+  editorOpen.value = false
+  editingSession.value = null
 }
 
-async function saveEdit() {
-  const item = editing.value
-  if (!item || saving.value) return
-  saving.value = true
-  try {
-    await updateSession(item.id, {
-      taskId: item.taskId,
-      habitId: item.habitId,
-      taskTitle: editTitle.value.trim(),
-      note: editNote.value,
-      startedAt: item.startedAt,
-      endedAt: item.endedAt,
-      durationSec: item.durationSec,
-      pausedSec: item.pausedSec,
-      version: item.version,
-    })
-    uni.showToast({ title: '已保存', icon: 'none' })
-    editing.value = null
-    await load()
-  } catch (e) {
-    uni.showToast({ title: e instanceof Error ? e.message : '保存失败', icon: 'none' })
-  } finally {
-    saving.value = false
-  }
+async function onSaved() {
+  closeEditor()
+  await load()
 }
 
 function remove(item: SessionVo) {
   uni.showModal({
     title: '删除记录',
-    content: '删除后统计会同步减少，确定删除？',
+    content: `${item.taskTitle || '未关联'} · ${fmtDuration(item.durationSec)}，删除后统计会同步减少。`,
+    confirmText: '删除',
     success: async (res) => {
       if (!res.confirm) return
       try {
@@ -174,7 +167,40 @@ onShow(() => {
 <style scoped>
 .page {
   min-height: 100vh;
-  padding: 14px 16px 28px;
+  padding: 16px 16px 28px;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.head-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.head-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #202124;
+}
+
+.head-sub {
+  font-size: 11.5px;
+  color: #9aa0a6;
+}
+
+.add-btn {
+  padding: 7px 13px;
+  border-radius: 16px;
+  background: #4772fa;
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
 }
 
 .range-row {
@@ -238,10 +264,17 @@ onShow(() => {
 
 .row-main {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  overflow: hidden;
+  gap: 5px;
+}
+
+.row-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .row-title {
@@ -252,27 +285,22 @@ onShow(() => {
   white-space: nowrap;
 }
 
-.row-sub {
-  font-size: 11.5px;
-  color: #9aa0a6;
-}
-
-.row-right {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
 .row-dur {
   font-size: 13px;
   color: #202124;
+  flex: 0 0 auto;
+}
+
+.row-sub {
+  font-size: 11.5px;
+  color: #9aa0a6;
 }
 
 .tag {
   font-size: 10.5px;
   padding: 2px 7px;
   border-radius: 8px;
+  flex: 0 0 auto;
 }
 
 .tag.ok {
@@ -285,92 +313,18 @@ onShow(() => {
   background: rgba(224, 92, 92, 0.12);
 }
 
+.row-note {
+  font-size: 11.5px;
+  color: #9aa0a6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .row-del {
   font-size: 11.5px;
   color: #e05c5c;
   padding-left: 4px;
-}
-
-.mask {
-  position: fixed;
-  left: 0;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.35);
-  display: flex;
-  align-items: flex-end;
-  z-index: 99;
-}
-
-.sheet {
-  width: 100%;
-  background: #ffffff;
-  border-radius: 16px 16px 0 0;
-  padding: 20px 18px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.sheet-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #202124;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.label {
-  font-size: 12.5px;
-  color: #5f6368;
-}
-
-.input {
-  height: 42px;
-  padding: 0 12px;
-  border: 1px solid #ebedf0;
-  border-radius: 10px;
-  font-size: 14px;
-}
-
-.textarea {
-  height: 84px;
-  padding: 10px 12px;
-  border: 1px solid #ebedf0;
-  border-radius: 10px;
-  font-size: 13.5px;
-}
-
-.sheet-actions {
-  display: flex;
-  gap: 12px;
-  margin-top: 6px;
-}
-
-.ghost,
-.primary {
-  flex: 1;
-  height: 44px;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14.5px;
-}
-
-.ghost {
-  background: #f7f8fa;
-  color: #5f6368;
-}
-
-.primary {
-  background: #4772fa;
-  color: #ffffff;
-  font-weight: 600;
+  flex: 0 0 auto;
 }
 </style>

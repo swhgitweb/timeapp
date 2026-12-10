@@ -62,3 +62,77 @@ export function fmtTime(iso: string): string {
   if (Number.isNaN(d.getTime())) return iso
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
+
+/** 分钟 → "1h20m" / "45m" */
+export function fmtMin(minutes: number): string {
+  const value = Math.max(0, Math.round(minutes || 0))
+  const h = Math.floor(value / 60)
+  const m = value % 60
+  return h ? `${h}h${m ? `${m}m` : ''}` : `${m}m`
+}
+
+export type Period = 'day' | 'week' | 'month'
+
+/** 当天 00:00 */
+export function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+}
+
+/** 周期起点：日=当天，周=周一，月=1 号 */
+export function periodStart(anchor: Date, period: Period): Date {
+  const day = startOfDay(anchor)
+  if (period === 'week') {
+    const weekday = day.getDay() === 0 ? 7 : day.getDay()
+    return addDays(day, 1 - weekday)
+  }
+  if (period === 'month') return new Date(day.getFullYear(), day.getMonth(), 1)
+  return day
+}
+
+/** 周期结束（不含）：日=明天，周=下周一，月=下月 1 号 */
+export function periodEnd(anchor: Date, period: Period): Date {
+  const start = periodStart(anchor, period)
+  if (period === 'week') return addDays(start, 7)
+  if (period === 'month') return new Date(start.getFullYear(), start.getMonth() + 1, 1)
+  return addDays(start, 1)
+}
+
+export function isCurrentPeriod(anchor: Date, period: Period): boolean {
+  const now = new Date()
+  return now >= periodStart(anchor, period) && now < periodEnd(anchor, period)
+}
+
+/** 周期内最后一个自然日；当前周期截止到今天，避免未来日期进图表 */
+export function lastDayOfPeriod(anchor: Date, period: Period): Date {
+  const start = periodStart(anchor, period)
+  const last = addDays(periodEnd(anchor, period), -1)
+  if (last < start) return start
+  return last > new Date() ? startOfDay(new Date()) : last
+}
+
+export function periodLabel(anchor: Date, period: Period): string {
+  if (isCurrentPeriod(anchor, period)) {
+    return period === 'day' ? '今天' : period === 'week' ? '本周' : '本月'
+  }
+  if (period === 'day') return `${anchor.getMonth() + 1}月${anchor.getDate()}日`
+  if (period === 'month') return `${anchor.getFullYear()}年${anchor.getMonth() + 1}月`
+  const start = periodStart(anchor, 'week')
+  const end = addDays(start, 6)
+  return `${start.getMonth() + 1}/${start.getDate()} - ${end.getMonth() + 1}/${end.getDate()}`
+}
+
+/** 日期键 → 今天 / 昨天 / M月D日 */
+export function dayLabel(key: string): string {
+  const today = dateStr()
+  const yesterday = dateStr(addDays(new Date(), -1))
+  if (key === today) return '今天'
+  if (key === yesterday) return '昨天'
+  const d = new Date(`${key}T00:00:00`)
+  if (Number.isNaN(d.getTime())) return key
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+/** 解析 YYYY-MM-DD 为本地日期 */
+export function parseDate(key: string): Date {
+  return new Date(`${key}T00:00:00`)
+}
