@@ -26,16 +26,45 @@
     }
   ],
   "tabBar": {
-    "color": "#9AA0A6",
+    "color": "#8C939D",
     "selectedColor": "#4772FA",
     "backgroundColor": "#FFFFFF",
-    "borderStyle": "black",
+    "borderStyle": "white",
+    "height": "58px",
+    "fontSize": "11px",
+    "iconWidth": "24px",
+    "spacing": "4px",
     "list": [
-      { "pagePath": "pages/focus/index", "text": "专注" },
-      { "pagePath": "pages/records/index", "text": "记录" },
-      { "pagePath": "pages/calendar/index", "text": "日历" },
-      { "pagePath": "pages/stats/index", "text": "统计" },
-      { "pagePath": "pages/mine/index", "text": "我的" }
+      {
+        "pagePath": "pages/focus/index",
+        "text": "专注",
+        "iconPath": "static/tabbar/focus.png",
+        "selectedIconPath": "static/tabbar/focus-active.png"
+      },
+      {
+        "pagePath": "pages/records/index",
+        "text": "记录",
+        "iconPath": "static/tabbar/records.png",
+        "selectedIconPath": "static/tabbar/records-active.png"
+      },
+      {
+        "pagePath": "pages/calendar/index",
+        "text": "日历",
+        "iconPath": "static/tabbar/calendar.png",
+        "selectedIconPath": "static/tabbar/calendar-active.png"
+      },
+      {
+        "pagePath": "pages/stats/index",
+        "text": "统计",
+        "iconPath": "static/tabbar/stats.png",
+        "selectedIconPath": "static/tabbar/stats-active.png"
+      },
+      {
+        "pagePath": "pages/mine/index",
+        "text": "我的",
+        "iconPath": "static/tabbar/mine.png",
+        "selectedIconPath": "static/tabbar/mine-active.png"
+      }
     ]
   },
   "globalStyle": {

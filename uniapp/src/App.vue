@@ -57,4 +57,29 @@ button {
   color: #9aa0a6;
   font-size: 12px;
 }
+
+/* #ifdef H5 */
+/* 底部导航：弱化硬边线，用轻阴影与背景形成层次 */
+.uni-tabbar-bottom {
+  border-top: 1px solid rgba(32, 33, 36, 0.04);
+  box-shadow: 0 -4px 16px rgba(32, 33, 36, 0.05);
+}
+
+.uni-tabbar__item {
+  padding-top: 2px;
+}
+
+.uni-tabbar__label {
+  margin-top: 2px;
+  letter-spacing: 0.2px;
+}
+
+.uni-tabbar__icon {
+  transition: transform 0.16s ease;
+}
+
+.uni-tabbar__item[aria-current='page'] .uni-tabbar__icon {
+  transform: translateY(-1px);
+}
+/* #endif */
 </style>
