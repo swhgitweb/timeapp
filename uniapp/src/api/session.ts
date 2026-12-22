@@ -31,6 +31,10 @@ export function deleteSession(id: number): Promise<void> {
   return request<void>({ url: `/sessions/${id}`, method: 'DELETE' })
 }
 
+export function getSession(id: number): Promise<SessionVo> {
+  return request<SessionVo>({ url: `/sessions/${id}` })
+}
+
 /** 批量删除记录，返回实际删除条数 */
 export function batchDeleteSessions(ids: number[]): Promise<number> {
   return request<number>({

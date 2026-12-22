@@ -140,6 +140,16 @@ export function deleteSession(id: number): Promise<null> {
   return http.delete(`/sessions/${id}`)
 }
 
+/** 批量删除记录，返回实际删除条数 */
+export function batchDeleteSessions(ids: number[]): Promise<number> {
+  return http.post('/sessions/batch-delete', { ids })
+}
+
+/** 清空记录；不传 from/to 时清空全部，返回实际删除条数 */
+export function clearSessions(params: { from?: string; to?: string } = {}): Promise<number> {
+  return http.post('/sessions/clear', params)
+}
+
 /** 汇总统计；不传时间范围时统计全部数据 */
 export function getSummary(from?: string, to?: string): Promise<SummaryVO> {
   return http.get('/stats/summary', { params: { from, to } })

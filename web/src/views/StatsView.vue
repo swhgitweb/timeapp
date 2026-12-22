@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import dayjs, { type Dayjs } from 'dayjs'
 import type { EChartsOption } from 'echarts'
 import EChart from '../components/EChart.vue'
+import SessionEditDialog from '../components/SessionEditDialog.vue'
 import { getDaily, getSummary, listSessions, type DailyVO, type SessionVO } from '../api/session'
 import {
   listCalendarLists,
@@ -152,20 +153,46 @@ async function loadMeta() {
 }
 
 // ---------- 专注详情 ----------
+type DetailPeriod = Period | 'custom'
+
 const groupMode = ref<'list' | 'task'>('list')
-const detailPeriod = ref<Period>('week')
+const detailPeriod = ref<DetailPeriod>('week')
 const detailAnchor = ref(dayjs())
 const detailRecords = ref<SessionVO[]>([])
 const detailLoading = ref(false)
 
-const detailCurrent = computed(() => isCurrentPeriod(detailAnchor.value, detailPeriod.value))
-const detailLabel = computed(() => periodLabel(detailAnchor.value, detailPeriod.value))
+/** 自定义范围：起止日期，最多跨度 366 天 */
+const customFrom = ref(dayjs().subtract(6, 'day').format('YYYY-MM-DD'))
+const customTo = ref(dayjs().format('YYYY-MM-DD'))
+
+const detailCurrent = computed(() =>
+  detailPeriod.value === 'custom'
+    ? false
+    : isCurrentPeriod(detailAnchor.value, detailPeriod.value),
+)
+
+const detailLabel = computed(() => {
+  if (detailPeriod.value === 'custom') {
+    const [from, to] = customFrom.value <= customTo.value
+      ? [customFrom.value, customTo.value]
+      : [customTo.value, customFrom.value]
+    return `${dayjs(from).format('M/D')} - ${dayjs(to).format('M/D')}`
+  }
+  return periodLabel(detailAnchor.value, detailPeriod.value)
+})
 
 async function loadDetail() {
-  const start = periodStart(detailAnchor.value, detailPeriod.value)
-  const end = periodEnd(detailAnchor.value, detailPeriod.value)
   detailLoading.value = true
   try {
+    if (detailPeriod.value === 'custom') {
+      const [from, to] = customFrom.value <= customTo.value
+        ? [customFrom.value, customTo.value]
+        : [customTo.value, customFrom.value]
+      detailRecords.value = await listSessions({ from, to, limit: 500 })
+      return
+    }
+    const start = periodStart(detailAnchor.value, detailPeriod.value)
+    const end = periodEnd(detailAnchor.value, detailPeriod.value)
     detailRecords.value = await listSessions({
       from: start.format('YYYY-MM-DD'),
       to: lastDay(start, end).format('YYYY-MM-DD'),
@@ -274,6 +301,38 @@ const donutOption = computed<EChartsOption>(() => ({
 }))
 
 // ---------- 专注记录 ----------
+/** 当前高亮分类下的原始记录，用于联动查看与编辑 */
+const activeRecords = computed(() => {
+  const key = activeDetailKey.value
+  if (!key) return []
+  return detailRecords.value.filter((record) => {
+    const list = listOf(record)
+    const byList = groupMode.value === 'list'
+    const recordKey = byList
+      ? (list ? `list-${list.id}` : 'unlinked')
+      : `task-${record.taskTitle || '未关联任务'}`
+    return recordKey === key
+  })
+})
+
+const editorOpen = ref(false)
+const editingSession = ref<SessionVO | null>(null)
+
+function openDetailRecord(record: SessionVO) {
+  editingSession.value = record
+  editorOpen.value = true
+}
+
+function closeDetailEditor() {
+  editorOpen.value = false
+  editingSession.value = null
+}
+
+async function onDetailRecordSaved() {
+  closeDetailEditor()
+  await Promise.all([loadDetail(), loadRecent()])
+}
+
 const recentRecords = ref<SessionVO[]>([])
 
 async function loadRecent() {
@@ -719,6 +778,8 @@ function shiftAnchor(anchor: { value: Dayjs }, period: Period, step: number) {
 }
 
 function shiftDetail(step: number) {
+  // 自定义范围不参与周期切换
+  if (detailPeriod.value === 'custom') return
   shiftAnchor(detailAnchor, detailPeriod.value, step)
 }
 
@@ -754,6 +815,9 @@ async function loadAll() {
 onMounted(loadAll)
 
 watch([detailPeriod, detailAnchor], () => void run(loadDetail))
+watch([customFrom, customTo], () => {
+  if (detailPeriod.value === 'custom') void run(loadDetail)
+})
 watch([trendPeriod, trendAnchor], () => void run(loadTrend))
 watch(timelineAnchor, () => void run(loadTimeline))
 watch(bestAnchor, () => void run(loadBest))
@@ -815,8 +879,14 @@ watch(heatYear, () => void run(loadHeat))
                   <option value="day">日</option>
                   <option value="week">周</option>
                   <option value="month">月</option>
+                  <option value="custom">自定义</option>
                 </select>
-                <div class="period-nav">
+                <div v-if="detailPeriod === 'custom'" class="custom-range">
+                  <input v-model="customFrom" class="control-date" type="date" aria-label="开始日期" :max="customTo" />
+                  <span class="range-sep">至</span>
+                  <input v-model="customTo" class="control-date" type="date" aria-label="结束日期" :min="customFrom" />
+                </div>
+                <div v-else class="period-nav">
                   <button class="icon-btn" title="上一周期" aria-label="上一周期" @click="shiftDetail(-1)">‹</button>
                   <span>{{ detailLabel }}</span>
                   <button class="icon-btn" title="下一周期" aria-label="下一周期" :disabled="detailCurrent" @click="shiftDetail(1)">›</button>
@@ -861,6 +931,30 @@ watch(heatYear, () => void run(loadHeat))
                 </div>
               </div>
               <p v-else class="empty">{{ detailLoading ? '加载中…' : '当前周期没有专注记录' }}</p>
+            </div>
+
+            <!-- 分类联动：所选分类下的原始记录，点击可编辑 -->
+            <div v-if="activeDetailKey" class="detail-records">
+              <div class="detail-records-head">
+                <strong>{{ focusedDetailItem?.name || '所选分类' }} · {{ activeRecords.length }} 条</strong>
+                <span class="subtle">点击记录可编辑</span>
+              </div>
+              <div
+                v-for="record in activeRecords"
+                :key="record.id"
+                class="detail-record"
+                role="button"
+                tabindex="0"
+                @click="openDetailRecord(record)"
+                @keyup.enter="openDetailRecord(record)"
+              >
+                <span class="detail-record-time">
+                  {{ dayjs(record.startedAt).format('M月D日 HH:mm') }} · {{ fmtMin(record.durationSec / 60) }}
+                </span>
+                <span class="detail-record-title">{{ record.taskTitle || '未关联任务' }}</span>
+                <span class="detail-record-edit">编辑</span>
+              </div>
+              <p v-if="!activeRecords.length" class="empty">该分类暂无记录</p>
             </div>
           </section>
 
@@ -969,6 +1063,13 @@ watch(heatYear, () => void run(loadHeat))
         </div>
       </template>
     </div>
+
+    <SessionEditDialog
+      :open="editorOpen"
+      :session="editingSession"
+      @close="closeDetailEditor"
+      @saved="onDetailRecordSaved"
+    />
   </main>
 </template>
 
@@ -1203,6 +1304,84 @@ watch(heatYear, () => void run(loadHeat))
   font-style: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.custom-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.control-date {
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 11.5px;
+}
+
+.range-sep {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.detail-records {
+  max-height: 210px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.detail-records-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.detail-records-head strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.detail-record {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.detail-record:hover {
+  background: var(--accent-soft);
+}
+
+.detail-record-time {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-record-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-record-edit {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 11.5px;
 }
 
 .stats-distribution {

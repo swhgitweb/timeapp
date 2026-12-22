@@ -4,11 +4,12 @@ import type { SessionVO } from '../api/session'
 import { fmtDuration } from '../utils/date'
 import dayjs from 'dayjs'
 
-const props = defineProps<{ session: SessionVO }>()
+const props = defineProps<{ session: SessionVO; selectable?: boolean; selected?: boolean }>()
 
 const emit = defineEmits<{
   edit: [session: SessionVO]
   remove: [session: SessionVO]
+  toggle: [session: SessionVO]
 }>()
 
 const timeRange = computed(() => {
@@ -19,7 +20,20 @@ const timeRange = computed(() => {
 </script>
 
 <template>
-  <div class="item">
+  <div
+    class="item"
+    :class="{ selectable, picked: selected }"
+    @click="selectable ? emit('toggle', session) : null"
+  >
+    <span v-if="selectable" class="pick">
+      <input
+        type="checkbox"
+        :checked="selected"
+        :aria-label="`选择 ${session.taskTitle || '未关联'} 这条记录`"
+        @click.stop
+        @change="emit('toggle', session)"
+      />
+    </span>
     <span class="rail"><span class="dot" :class="{ aborted: session.status !== 'completed' }"></span></span>
     <div class="main">
       <div class="row1">
@@ -29,7 +43,7 @@ const timeRange = computed(() => {
       <div class="task">{{ session.taskTitle || '未关联' }}</div>
       <div v-if="session.note" class="note">{{ session.note }}</div>
     </div>
-    <div class="side">
+    <div v-if="!selectable" class="side">
       <button class="text-btn" @click="emit('edit', session)">改</button>
       <button class="text-btn danger" @click="emit('remove', session)">删除</button>
     </div>
@@ -48,6 +62,25 @@ const timeRange = computed(() => {
 
 .item:last-child {
   border-bottom: none;
+}
+
+.item.selectable {
+  grid-template-columns: 20px 16px minmax(0, 1fr);
+  cursor: pointer;
+}
+
+.item.selectable:hover {
+  background: var(--accent-soft);
+}
+
+.item.picked {
+  background: var(--accent-soft);
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  padding-top: 5px;
 }
 
 .rail {

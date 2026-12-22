@@ -8,6 +8,9 @@ import CalendarFilterSheet from '../../components/CalendarFilterSheet.vue'
 import CalendarSubscriptionSheet from '../../components/CalendarSubscriptionSheet.vue'
 import CalendarTimeGrid from '../../components/CalendarTimeGrid.vue'
 import CalendarYearView from '../../components/CalendarYearView.vue'
+import SessionEditor from '../../components/SessionEditor.vue'
+import { getSession } from '../../api/session'
+import type { SessionVo } from '../../api/types'
 import {
   CALENDAR_KIND_LABELS,
   calendarEventKey,
@@ -190,10 +193,33 @@ function isSelected(event: CalendarEvent): boolean {
   return store.selectedIds.includes(calendarEventKey(event))
 }
 
+/** 专注记录：直接在日历中打开记录编辑器 */
+const sessionEditorOpen = ref(false)
+const editingSession = ref<SessionVo | null>(null)
+
+async function openFocusSession(event: CalendarEvent) {
+  const sessionId = event.sessionId ?? event.id
+  try {
+    editingSession.value = await getSession(sessionId)
+    sessionEditorOpen.value = true
+  } catch (e) {
+    uni.showToast({ title: e instanceof Error ? e.message : '无法打开专注记录', icon: 'none' })
+  }
+}
+
+function closeSessionEditor() {
+  sessionEditorOpen.value = false
+  editingSession.value = null
+}
+
+async function onSessionSaved() {
+  closeSessionEditor()
+  await store.load()
+}
+
 function openEvent(event: CalendarEvent) {
   if (event.kind === 'focus') {
-    uni.showToast({ title: '专注记录请在记录页查看', icon: 'none' })
-    uni.switchTab({ url: '/pages/records/index' })
+    void openFocusSession(event)
     return
   }
   editingEvent.value = event
@@ -501,6 +527,12 @@ onShow(async () => {
       @saved="onSaved"
     />
     <CalendarFilterSheet :open="filterOpen" @close="filterOpen = false" />
+    <SessionEditor
+      :open="sessionEditorOpen"
+      :session="editingSession"
+      @close="closeSessionEditor"
+      @saved="onSessionSaved"
+    />
     <CalendarSubscriptionSheet
       :open="subscriptionOpen"
       @close="subscriptionOpen = false"
