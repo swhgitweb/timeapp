@@ -34,9 +34,7 @@
       <view class="card">
         <view class="card-head">
           <text class="card-title">专注详情</text>
-          <picker :range="groupLabels" :value="groupMode === 'list' ? 0 : 1" @change="onGroupModeChange">
-            <view class="mini-select">{{ groupMode === 'list' ? '按清单' : '按任务' }}</view>
-          </picker>
+          <view class="mini-select" @tap="pickGroupMode">{{ groupMode === 'list' ? '按清单' : '按任务' }} ▾</view>
         </view>
         <view class="period-row">
           <view
@@ -272,29 +270,32 @@
             <text :class="['nav-btn', bestCurrent ? 'disabled' : '']" @tap="shiftBest(1)">›</text>
           </view>
         </view>
-        <view class="best-bars">
-          <view
-            v-for="bar in bestBars"
-            :key="bar.hour"
-            class="best-col"
-            @tap="toggleBestHour(bar.hour)"
-          >
-            <view class="best-area">
-              <view
-                v-if="bar.minutes"
-                :class="['best-bar', bestDetailHour === bar.hour ? 'active' : '']"
-                :style="{ height: bar.height }"
-              ></view>
+        <view class="best-chart">
+          <view class="best-bars">
+            <view
+              v-for="bar in bestBars"
+              :key="bar.hour"
+              class="best-col"
+              @tap="toggleBestHour(bar.hour)"
+              @mouseenter="hoverBestHour = bar.minutes ? bar.hour : null"
+              @mouseleave="hoverBestHour = null"
+            >
+              <view class="best-area">
+                <view
+                  v-if="bar.minutes"
+                  :class="['best-bar', bestTipHour === bar.hour ? 'active' : '']"
+                  :style="{ height: bar.height }"
+                ></view>
+              </view>
+              <text :class="['best-label', bestTipHour === bar.hour ? 'active' : '']">{{ bar.label }}</text>
             </view>
-            <text :class="['best-label', bestDetailHour === bar.hour ? 'active' : '']">{{ bar.label }}</text>
+          </view>
+          <view v-if="bestTip" class="chart-tip" :style="bestTipStyle">
+            <text class="chart-tip-main">{{ pad2(bestTip.hour) }}:00 · {{ fmtMin(bestTip.minutes) }}</text>
+            <text class="chart-tip-sub">占本月 {{ fmtPercent(bestTip.percent) }}%</text>
           </view>
         </view>
-        <view v-if="bestDetail" class="chart-detail">
-          <text class="chart-detail-main">{{ pad2(bestDetail.hour) }}:00 · 专注 {{ fmtMin(bestDetail.minutes) }}</text>
-          <text class="chart-detail-sub">占本月 {{ fmtPercent(bestDetail.percent) }}%</text>
-          <text class="chart-detail-close" @tap="bestDetailHour = null">✕</text>
-        </view>
-        <text v-else class="chart-hint">点击柱子可查看该时段专注时长</text>
+        <text class="chart-hint">悬浮或点击柱子可查看该时段专注时长</text>
       </view>
 
       <!-- 年度热力图 -->
@@ -307,25 +308,28 @@
             <text :class="['nav-btn', heatYear >= currentYear ? 'disabled' : '']" @tap="shiftHeat(1)">›</text>
           </view>
         </view>
-        <scroll-view scroll-x class="heat-scroll">
-          <view class="heat-grid">
-            <view
-              v-for="cell in heatCells"
-              :key="cell.key"
-              :class="[
-                'heat-cell',
-                'level-' + cell.level,
-                { empty: cell.empty, today: cell.today, active: heatDetail && heatDetail.key === cell.key },
-              ]"
-              @tap="onHeatCellTap(cell)"
-            ></view>
+        <view class="heat-chart">
+          <scroll-view scroll-x class="heat-scroll">
+            <view class="heat-grid">
+              <view
+                v-for="cell in heatCells"
+                :key="cell.key"
+                :class="[
+                  'heat-cell',
+                  'level-' + cell.level,
+                  { empty: cell.empty, today: cell.today, active: heatTip && heatTip.key === cell.key },
+                ]"
+                @tap="onHeatCellTap(cell)"
+                @mouseenter="hoverHeatKey = cell.empty ? null : cell.key"
+                @mouseleave="hoverHeatKey = null"
+              ></view>
+            </view>
+          </scroll-view>
+          <view v-if="heatTip" class="chart-tip heat-tip">
+            <text class="chart-tip-main">{{ shortDate(heatTip.key) }} · {{ fmtMin(heatTip.minutes) }}</text>
           </view>
-        </scroll-view>
-        <view v-if="heatDetail" class="chart-detail">
-          <text class="chart-detail-main">{{ shortDate(heatDetail.key) }} · {{ fmtMin(heatDetail.minutes) }}</text>
-          <text class="chart-detail-close" @tap="heatDetail = null">✕</text>
         </view>
-        <text v-else class="chart-hint">点击格子可查看当天专注时长</text>
+        <text class="chart-hint">悬浮或点击格子可查看当天专注时长</text>
         <view class="heat-legend">
           <view class="legend-item"><view class="heat-cell level-0"></view><text>0m</text></view>
           <view class="legend-item"><view class="heat-cell level-1"></view><text>0-1h</text></view>
@@ -679,8 +683,13 @@ const donutSegments = computed(() => {
   })
 })
 
-function onGroupModeChange(e: { detail: { value: number | string } }) {
-  groupMode.value = Number(e.detail.value) === 1 ? 'task' : 'list'
+function pickGroupMode() {
+  uni.showActionSheet({
+    itemList: groupLabels,
+    success: (res) => {
+      groupMode.value = res.tapIndex === 1 ? 'task' : 'list'
+    },
+  })
 }
 
 function setDetailPeriod(period: DetailPeriod) {
@@ -927,13 +936,35 @@ function shiftBest(step: number) {
 
 /** 点击柱子选中的小时；再次点击取消 */
 const bestDetailHour = ref<number | null>(null)
+/** 鼠标悬浮的小时（H5） */
+const hoverBestHour = ref<number | null>(null)
 
-const bestDetail = computed(() => {
-  const hour = bestDetailHour.value
+const bestTipHour = computed(() => hoverBestHour.value ?? bestDetailHour.value)
+
+const bestTip = computed(() => {
+  const hour = bestTipHour.value
   if (hour === null) return null
   const minutes = bestBars.value[hour]?.minutes ?? 0
+  if (!minutes) return null
   const total = bestBars.value.reduce((sum, item) => sum + item.minutes, 0)
   return { hour, minutes, percent: total ? (minutes / total) * 100 : 0 }
+})
+
+/** 气泡跟随柱子水平位置，贴边时改为左/右对齐避免溢出 */
+const bestTipStyle = computed(() => {
+  const tip = bestTip.value
+  if (!tip) return {}
+  const percent = ((tip.hour + 0.5) / 24) * 100
+  const style: Record<string, string> = {
+    bottom: `min(calc(${bestBars.value[tip.hour].height} + 10px), calc(100% - 34px))`,
+  }
+  if (percent < 12) style.left = '0'
+  else if (percent > 88) style.right = '0'
+  else {
+    style.left = `${percent}%`
+    style.transform = 'translateX(-50%)'
+  }
+  return style
 })
 
 function toggleBestHour(hour: number) {
@@ -943,6 +974,7 @@ function toggleBestHour(hour: number) {
 
 watch(bestAnchor, () => {
   bestDetailHour.value = null
+  hoverBestHour.value = null
 })
 
 // ---------- 年度热力图 ----------
@@ -994,6 +1026,14 @@ function shiftHeat(step: number) {
 
 /** 点击热力图格子选中的日期；再次点击取消 */
 const heatDetail = ref<{ key: string; minutes: number } | null>(null)
+/** 鼠标悬浮的格子日期（H5） */
+const hoverHeatKey = ref<string | null>(null)
+
+const heatTip = computed(() => {
+  const key = hoverHeatKey.value ?? heatDetail.value?.key ?? null
+  if (!key) return null
+  return { key, minutes: heatTotals.value.get(key) || 0 }
+})
 
 function onHeatCellTap(cell: { key: string; empty: boolean }) {
   if (cell.empty) return
@@ -1006,6 +1046,7 @@ function onHeatCellTap(cell: { key: string; empty: boolean }) {
 
 watch(heatYear, () => {
   heatDetail.value = null
+  hoverHeatKey.value = null
 })
 
 // ---------- 加载 ----------
@@ -1838,32 +1879,40 @@ onShow(() => {
   font-weight: 600;
 }
 
-.chart-detail {
+.best-chart,
+.heat-chart {
+  position: relative;
+}
+
+.chart-tip {
+  position: absolute;
+  z-index: 5;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 7px 10px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 9px;
   border-radius: 8px;
-  background: #f2f4f8;
+  background: rgba(32, 33, 36, 0.92);
+  box-shadow: 0 6px 16px rgba(32, 33, 36, 0.18);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
-.chart-detail-main {
-  font-size: 11.5px;
-  color: #202124;
+.chart-tip-main {
+  font-size: 11px;
   font-weight: 600;
+  color: #ffffff;
 }
 
-.chart-detail-sub {
-  font-size: 11px;
-  color: #5f6368;
+.chart-tip-sub {
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.72);
 }
 
-.chart-detail-close {
-  margin-left: auto;
-  padding: 0 2px;
-  font-size: 11px;
-  color: #9aa0a6;
+.heat-tip {
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
 }
 
 .chart-hint {
