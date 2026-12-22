@@ -80,11 +80,13 @@
                 <path
                   v-for="segment in donutSegments"
                   :key="segment.key"
+                  :class="['donut-seg', activeDistKey === segment.key ? 'active' : '']"
                   :d="segment.d"
                   :fill="segment.color"
                   :stroke="segment.color"
                   :stroke-width="DONUT_STROKE"
                   stroke-linejoin="round"
+                  @tap="toggleDist(segment.key)"
                 />
               </svg>
               <view class="donut-hole">
@@ -112,7 +114,7 @@
                 <view class="dist-fill" :style="{ width: item.barPercent + '%', background: item.color }"></view>
               </view>
             </view>
-            <text class="dist-hint">点击图例可高亮对应扇区</text>
+            <text class="dist-hint">点击扇区或图例可查看该分类记录</text>
           </view>
           <text v-else class="empty">{{ detailLoading ? '加载中…' : '当前周期没有专注记录' }}</text>
           <view v-if="activeDistKey" class="cat-records">
@@ -271,13 +273,28 @@
           </view>
         </view>
         <view class="best-bars">
-          <view v-for="bar in bestBars" :key="bar.hour" class="best-col">
+          <view
+            v-for="bar in bestBars"
+            :key="bar.hour"
+            class="best-col"
+            @tap="toggleBestHour(bar.hour)"
+          >
             <view class="best-area">
-              <view v-if="bar.minutes" class="best-bar" :style="{ height: bar.height }"></view>
+              <view
+                v-if="bar.minutes"
+                :class="['best-bar', bestDetailHour === bar.hour ? 'active' : '']"
+                :style="{ height: bar.height }"
+              ></view>
             </view>
-            <text class="best-label">{{ bar.label }}</text>
+            <text :class="['best-label', bestDetailHour === bar.hour ? 'active' : '']">{{ bar.label }}</text>
           </view>
         </view>
+        <view v-if="bestDetail" class="chart-detail">
+          <text class="chart-detail-main">{{ pad2(bestDetail.hour) }}:00 · 专注 {{ fmtMin(bestDetail.minutes) }}</text>
+          <text class="chart-detail-sub">占本月 {{ fmtPercent(bestDetail.percent) }}%</text>
+          <text class="chart-detail-close" @tap="bestDetailHour = null">✕</text>
+        </view>
+        <text v-else class="chart-hint">点击柱子可查看该时段专注时长</text>
       </view>
 
       <!-- 年度热力图 -->
@@ -295,10 +312,20 @@
             <view
               v-for="cell in heatCells"
               :key="cell.key"
-              :class="['heat-cell', 'level-' + cell.level, { empty: cell.empty, today: cell.today }]"
+              :class="[
+                'heat-cell',
+                'level-' + cell.level,
+                { empty: cell.empty, today: cell.today, active: heatDetail && heatDetail.key === cell.key },
+              ]"
+              @tap="onHeatCellTap(cell)"
             ></view>
           </view>
         </scroll-view>
+        <view v-if="heatDetail" class="chart-detail">
+          <text class="chart-detail-main">{{ shortDate(heatDetail.key) }} · {{ fmtMin(heatDetail.minutes) }}</text>
+          <text class="chart-detail-close" @tap="heatDetail = null">✕</text>
+        </view>
+        <text v-else class="chart-hint">点击格子可查看当天专注时长</text>
         <view class="heat-legend">
           <view class="legend-item"><view class="heat-cell level-0"></view><text>0m</text></view>
           <view class="legend-item"><view class="heat-cell level-1"></view><text>0-1h</text></view>
@@ -898,6 +925,26 @@ function shiftBest(step: number) {
   loadBest()
 }
 
+/** 点击柱子选中的小时；再次点击取消 */
+const bestDetailHour = ref<number | null>(null)
+
+const bestDetail = computed(() => {
+  const hour = bestDetailHour.value
+  if (hour === null) return null
+  const minutes = bestBars.value[hour]?.minutes ?? 0
+  const total = bestBars.value.reduce((sum, item) => sum + item.minutes, 0)
+  return { hour, minutes, percent: total ? (minutes / total) * 100 : 0 }
+})
+
+function toggleBestHour(hour: number) {
+  if (!(bestBars.value[hour]?.minutes ?? 0)) return
+  bestDetailHour.value = bestDetailHour.value === hour ? null : hour
+}
+
+watch(bestAnchor, () => {
+  bestDetailHour.value = null
+})
+
 // ---------- 年度热力图 ----------
 
 const heatYear = ref(currentYear)
@@ -944,6 +991,22 @@ function shiftHeat(step: number) {
   heatYear.value += step
   loadHeat()
 }
+
+/** 点击热力图格子选中的日期；再次点击取消 */
+const heatDetail = ref<{ key: string; minutes: number } | null>(null)
+
+function onHeatCellTap(cell: { key: string; empty: boolean }) {
+  if (cell.empty) return
+  if (heatDetail.value?.key === cell.key) {
+    heatDetail.value = null
+    return
+  }
+  heatDetail.value = { key: cell.key, minutes: heatTotals.value.get(cell.key) || 0 }
+}
+
+watch(heatYear, () => {
+  heatDetail.value = null
+})
 
 // ---------- 加载 ----------
 
@@ -1715,6 +1778,11 @@ onShow(() => {
   visibility: hidden;
 }
 
+.heat-cell.active {
+  outline: 2px solid #202124;
+  outline-offset: 1px;
+}
+
 .heat-cell.today {
   outline: 1px solid #4772fa;
   outline-offset: 1px;
@@ -1749,6 +1817,59 @@ onShow(() => {
   align-items: center;
   gap: 5px;
   font-size: 10px;
+  color: #9aa0a6;
+}
+
+/* ---------- 图表交互态 ---------- */
+.donut-seg {
+  transition: opacity 0.15s ease;
+}
+
+.best-col {
+  cursor: pointer;
+}
+
+.best-bar.active {
+  background: #202124;
+}
+
+.best-label.active {
+  color: #202124;
+  font-weight: 600;
+}
+
+.chart-detail {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #f2f4f8;
+}
+
+.chart-detail-main {
+  font-size: 11.5px;
+  color: #202124;
+  font-weight: 600;
+}
+
+.chart-detail-sub {
+  font-size: 11px;
+  color: #5f6368;
+}
+
+.chart-detail-close {
+  margin-left: auto;
+  padding: 0 2px;
+  font-size: 11px;
+  color: #9aa0a6;
+}
+
+.chart-hint {
+  display: block;
+  margin-top: 8px;
+  font-size: 10.5px;
   color: #9aa0a6;
 }
 </style>
