@@ -5,6 +5,7 @@ import uni from '@dcloudio/vite-plugin-uni'
 export default defineConfig({
   plugins: [uni()],
   server: {
+    host: true, // 允许同一局域网内的手机访问 http://<电脑IP>:5174
     port: 5174,
     proxy: {
       '/api': { target: 'http://localhost:8080', changeOrigin: true },

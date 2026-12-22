@@ -11,6 +11,7 @@ import {
   type SessionVO,
 } from '../api/session'
 import { fmtDateCN, fmtDuration, todayStr, weekStartStr } from '../utils/date'
+import { useAutoRefresh } from '../composables/useAutoRefresh'
 import SessionItem from '../components/SessionItem.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import SessionEditDialog from '../components/SessionEditDialog.vue'
@@ -47,15 +48,18 @@ const loading = ref(true)
 const loadError = ref('')
 const notice = ref('')
 
-async function loadAll() {
-  loading.value = true
-  loadError.value = ''
+async function loadAll(silent = false) {
+  if (!silent) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     sessions.value = await listSessions({ ...rangeParams.value, limit: 500 })
+    loadError.value = ''
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : '加载失败'
+    if (!silent) loadError.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -76,6 +80,12 @@ onMounted(async () => {
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : '无法打开这条专注记录'
   }
+})
+
+// 多端同步：其他端新增/删除记录后自动刷新（编辑中不打断）
+useAutoRefresh(async () => {
+  if (editorOpen.value || pendingRemove.value) return
+  await loadAll(true)
 })
 
 // ---------- 补记 / 编辑 ----------
